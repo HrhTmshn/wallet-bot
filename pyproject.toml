@@ -1,0 +1,31 @@
+[project]
+name = "wallet"
+version = "0.0.1"
+description = "Personal & family budget Telegram bot — local Windows desktop app"
+requires-python = ">=3.11"
+dependencies = [
+    "aiogram>=3.13",
+    "pystray>=0.19.5",
+    "pillow>=11.0",
+    "groq>=0.11",
+    "google-generativeai>=0.8",
+    "python-dotenv>=1.0",
+    "pydantic-settings>=2.5",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pyinstaller>=6.10",
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
