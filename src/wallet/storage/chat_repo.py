@@ -89,6 +89,15 @@ def list_by_status(conn: sqlite3.Connection, status: ChatStatus) -> list[Chat]:
     return [_row_to_chat(r) for r in rows]
 
 
+def set_pay_day(
+    conn: sqlite3.Connection, chat_id: int, pay_day: int | None
+) -> Chat | None:
+    with conn:
+        conn.execute("UPDATE chats SET pay_day = ? WHERE id = ?", (pay_day, chat_id))
+    row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return _row_to_chat(row) if row else None
+
+
 def _row_to_chat(row: sqlite3.Row) -> Chat:
     return Chat(
         id=row["id"],
@@ -100,4 +109,5 @@ def _row_to_chat(row: sqlite3.Row) -> Chat:
         timezone=row["timezone"],
         created_at=datetime.fromisoformat(row["created_at"]),
         approved_at=datetime.fromisoformat(row["approved_at"]) if row["approved_at"] else None,
+        pay_day=row["pay_day"] if "pay_day" in row.keys() else None,
     )

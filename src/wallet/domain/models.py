@@ -19,6 +19,7 @@ class Chat:
     timezone: str
     created_at: datetime
     approved_at: datetime | None
+    pay_day: int | None = None
 
 
 @dataclass(frozen=True)

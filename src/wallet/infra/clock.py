@@ -1,3 +1,4 @@
+import calendar
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,15 @@ def today_bounds_utc(tz_name: str) -> tuple[datetime, datetime]:
     return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
 
 
+def week_bounds_utc(tz_name: str) -> tuple[datetime, datetime]:
+    tz = ZoneInfo(tz_name)
+    now_local = datetime.now(tz)
+    start_of_day = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_local = start_of_day - timedelta(days=start_of_day.weekday())
+    end_local = start_local + timedelta(days=7)
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
+
+
 def month_bounds_utc(tz_name: str) -> tuple[datetime, datetime]:
     tz = ZoneInfo(tz_name)
     now_local = datetime.now(tz)
@@ -29,3 +39,38 @@ def month_bounds_utc(tz_name: str) -> tuple[datetime, datetime]:
     else:
         next_local = start_local.replace(month=start_local.month + 1)
     return start_local.astimezone(timezone.utc), next_local.astimezone(timezone.utc)
+
+
+def cycle_bounds_utc(
+    tz_name: str, pay_day: int | None, ref: datetime | None = None
+) -> tuple[datetime, datetime]:
+    if pay_day is None:
+        return month_bounds_utc(tz_name)
+    tz = ZoneInfo(tz_name)
+    now_local = (ref.astimezone(tz) if ref else datetime.now(tz))
+
+    if now_local.day > pay_day:
+        end_year, end_month = _next_month(now_local.year, now_local.month)
+        start_year, start_month = now_local.year, now_local.month
+    else:
+        end_year, end_month = now_local.year, now_local.month
+        start_year, start_month = _prev_month(now_local.year, now_local.month)
+
+    start_local = _midnight_after_pay_day(start_year, start_month, pay_day, tz)
+    end_local = _midnight_after_pay_day(end_year, end_month, pay_day, tz)
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
+
+
+def _next_month(year: int, month: int) -> tuple[int, int]:
+    return (year + 1, 1) if month == 12 else (year, month + 1)
+
+
+def _prev_month(year: int, month: int) -> tuple[int, int]:
+    return (year - 1, 12) if month == 1 else (year, month - 1)
+
+
+def _midnight_after_pay_day(year: int, month: int, pay_day: int, tz) -> datetime:
+    last = calendar.monthrange(year, month)[1]
+    effective = min(pay_day, last)
+    base = datetime(year, month, effective, tzinfo=tz)
+    return (base + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)

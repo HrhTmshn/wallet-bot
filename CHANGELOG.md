@@ -1,5 +1,26 @@
 # Changelog
 
+## [v_0.5.0] - 2026-06-05
+### Added
+- `wallet/telegram/routers/reports.py` — five commands available in any active chat:
+  - `/day` — expenses today, grouped by category, sorted by total desc.
+  - `/week` — expenses for the current ISO week (Mon→Mon in the chat's timezone).
+  - `/month` — full overview of the current **budget cycle**, broken down by income / expense / saving categories, with a budget block at the bottom.
+  - `/balance` — short budget block: available (income − savings) / spent / remaining / target per day (plan) / can-spend per day (fact) × days left.
+  - `/setpayday <N|off>` — per-chat pay-day cutoff (1–31). `off` returns to calendar-month default, no argument shows the current setting and computed cycle window.
+- `wallet/domain/budget.py` — `MonthBudget` immutable dataclass + `build_cycle_budget(conn, chat_id, tz, pay_day)`. Properties: `available`, `remaining`. Methods: `days_in_period`, `target_day`, `days_remaining(ref)`, `remaining_per_day(ref)`. Savings reduce `available`, expenses reduce `remaining` — encodes the "income 22k, save 7k → spendable 15k" rule from D-decisions.
+- `infra/clock.py`:
+  - `week_bounds_utc(tz_name)` — local Monday 00:00 → next Monday 00:00 in UTC.
+  - `cycle_bounds_utc(tz_name, pay_day, ref=None)` — `pay_day=None` falls back to `month_bounds_utc`. Otherwise computes the active pay-day cycle: `(prev anchor day-after-pay_day)` → `(next anchor day-after-pay_day)`, picking sides based on whether today is past pay_day. Handles month-length clamping (pay_day=31 in February → cycle ends 1 March), year boundaries, and "today == pay_day" → still inside the closing cycle.
+- `wallet/storage/transaction_repo.py`:
+  - `sum_by_kind(conn, chat_id, start, end)` → `dict[kind, total]` for a period.
+  - `aggregate_by_category(conn, chat_id, start, end, kind=None)` → `list[(category_name, kind, total)]`, JOIN on categories, sorted by total desc.
+- Migration `003_chats_pay_day.sql` adds nullable `pay_day INTEGER` to `chats`. `chat_repo.set_pay_day(conn, chat_id, value)` for updates, `Chat` dataclass carries `pay_day: int | None`.
+- 22 new tests in `tests/test_reports.py` covering `week_bounds_utc`, `sum_by_kind`, `aggregate_by_category`, all `MonthBudget` calculations (first day / mid-period / after period), `set_pay_day` persistence, and `cycle_bounds_utc` boundary cases (before/on/after pay-day, short-month clamp, year rollover, None fallback).
+
+### Changed
+- Router include order is now `admin → auth → transactions → reports → text → common`. Reports sit before text so report commands win priority against the free-text intake.
+
 ## [v_0.4.0] - 2026-06-05
 ### Added
 - `wallet/ai/whisper_provider.py` — `GroqWhisperTranscriber` using `whisper-large-v3`. Sends audio as `("voice.ogg", bytes, "audio/ogg")`, returns plain transcript text. Maps `RateLimitError` / connection / timeout to `AIRateLimited`, generic `APIError` to `AIProviderError`.

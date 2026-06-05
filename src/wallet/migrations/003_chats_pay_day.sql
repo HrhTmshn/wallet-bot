@@ -1,0 +1,1 @@
+ALTER TABLE chats ADD COLUMN pay_day INTEGER;

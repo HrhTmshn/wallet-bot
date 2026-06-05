@@ -64,6 +64,53 @@ def list_in_period(
     return [_row_to_transaction(r) for r in rows]
 
 
+def sum_by_kind(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> dict[str, float]:
+    rows = conn.execute(
+        """SELECT kind, COALESCE(SUM(amount), 0) AS total
+           FROM transactions
+           WHERE chat_id = ? AND occurred_at >= ? AND occurred_at < ?
+           GROUP BY kind""",
+        (
+            chat_id,
+            start_utc.isoformat(timespec="seconds"),
+            end_utc.isoformat(timespec="seconds"),
+        ),
+    ).fetchall()
+    return {row["kind"]: float(row["total"]) for row in rows}
+
+
+def aggregate_by_category(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+    *,
+    kind: TransactionKind | None = None,
+) -> list[tuple[str, TransactionKind, float]]:
+    sql = (
+        "SELECT c.name AS name, t.kind AS kind, COALESCE(SUM(t.amount), 0) AS total "
+        "FROM transactions t "
+        "JOIN categories c ON c.id = t.category_id "
+        "WHERE t.chat_id = ? AND t.occurred_at >= ? AND t.occurred_at < ?"
+    )
+    params: list = [
+        chat_id,
+        start_utc.isoformat(timespec="seconds"),
+        end_utc.isoformat(timespec="seconds"),
+    ]
+    if kind is not None:
+        sql += " AND t.kind = ?"
+        params.append(kind)
+    sql += " GROUP BY c.name, t.kind ORDER BY total DESC"
+    rows = conn.execute(sql, params).fetchall()
+    return [(r["name"], r["kind"], float(r["total"])) for r in rows]
+
+
 def _row_to_transaction(row: sqlite3.Row) -> Transaction:
     return Transaction(
         id=row["id"],
