@@ -1,10 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_data_files
 
 datas = [('icon.ico', '.')]
 datas += collect_data_files('tzdata')
 datas += collect_data_files('certifi')
+datas += [(str(p), 'wallet/migrations') for p in Path('src/wallet/migrations').glob('*.sql')]
 
 a = Analysis(
     ['src/wallet/__main__.py'],

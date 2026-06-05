@@ -1,37 +1,29 @@
 import asyncio
+import sqlite3
 
 from aiogram import Bot, Dispatcher
-from aiogram.filters import Command
-from aiogram.types import Message
 
 from wallet.config import Config
 from wallet.infra.log import get_logger
+from wallet.telegram.middlewares.auth import AuthMiddleware
+from wallet.telegram.routers import admin as admin_router
+from wallet.telegram.routers import auth as auth_router
+from wallet.telegram.routers import common as common_router
 
 logger = get_logger("telegram")
 
 
 class WalletBot:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, conn: sqlite3.Connection):
         self.cfg = cfg
+        self.conn = conn
         self.bot = Bot(token=cfg.telegram_bot_token)
         self.dp = Dispatcher()
+        self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
+        self.dp.include_router(admin_router.build_router(cfg.telegram_admin_id))
+        self.dp.include_router(auth_router.router)
+        self.dp.include_router(common_router.router)
         self._polling_task: asyncio.Task | None = None
-        self._register_handlers()
-
-    def _register_handlers(self) -> None:
-        dp = self.dp
-
-        @dp.message(Command("start"))
-        async def _start(message: Message) -> None:
-            await message.answer("Wallet Bot online. Currently in echo mode.")
-            user_id = message.from_user.id if message.from_user else None
-            logger.info("/start chat_id=%s user_id=%s", message.chat.id, user_id)
-
-        @dp.message()
-        async def _echo(message: Message) -> None:
-            text = message.text or "<non-text message>"
-            await message.answer(f"echo: {text}")
-            logger.info("echo chat_id=%s text=%r", message.chat.id, text[:80])
 
     async def run(self) -> None:
         try:
@@ -42,7 +34,7 @@ class WalletBot:
             raise
         logger.info("start polling")
         self._polling_task = asyncio.create_task(
-            self.dp.start_polling(self.bot, handle_signals=False)
+            self.dp.start_polling(self.bot, handle_signals=False, conn=self.conn)
         )
         try:
             await self._polling_task

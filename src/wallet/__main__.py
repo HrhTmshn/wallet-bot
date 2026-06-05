@@ -3,6 +3,7 @@ import sys
 from wallet.config import load_config
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
+from wallet.storage.db import connect, run_migrations
 from wallet.telegram.bot import WalletBot
 from wallet.tray import Tray
 
@@ -25,13 +26,22 @@ def main() -> int:
         cfg.tz, cfg.currency, cfg.telegram_admin_id, paths.is_frozen,
     )
 
-    bot = WalletBot(cfg)
-    tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
-
+    db_path = paths.data_dir / "wallet.db"
+    conn = connect(db_path)
     try:
-        tray.run()
-    except KeyboardInterrupt:
-        logger.info("keyboard interrupt")
+        schema_version = run_migrations(conn)
+        logger.info("db ready at %s, schema_version=%s", db_path, schema_version)
+
+        bot = WalletBot(cfg, conn)
+        tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
+
+        try:
+            tray.run()
+        except KeyboardInterrupt:
+            logger.info("keyboard interrupt")
+    finally:
+        conn.close()
+
     logger.info("exited cleanly")
     return 0
 
