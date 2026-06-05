@@ -5,7 +5,7 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from wallet.domain.budget import build_cycle_budget
+from wallet.domain.budget import TodayPosition, build_cycle_budget, today_position
 from wallet.domain.models import Chat
 from wallet.infra.clock import (
     cycle_bounds_utc,
@@ -29,12 +29,17 @@ _KIND_LABELS = {
 async def cmd_day(message: Message, conn: sqlite3.Connection, chat_record: Chat) -> None:
     start, end = today_bounds_utc(chat_record.timezone)
     today_local = to_local(now_utc(), chat_record.timezone)
-    await message.answer(
-        _render_period_expense(
-            conn, chat_record, start, end,
-            header=f"📅 Сегодня, {today_local.strftime('%d.%m.%Y')}",
-        )
+    body = _render_period_expense(
+        conn, chat_record, start, end,
+        header=f"📅 Сегодня, {today_local.strftime('%d.%m.%Y')}",
     )
+    position = today_position(
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+    )
+    today_block = _render_today_block(position, chat_record.currency)
+    if today_block:
+        body += "\n\n" + today_block
+    await message.answer(body)
 
 
 @router.message(Command("week"))
@@ -70,7 +75,14 @@ async def cmd_balance(message: Message, conn: sqlite3.Connection, chat_record: C
         chat_record, budget.period_start_utc, budget.period_end_utc, prefix="💼 Баланс"
     )
     body = _render_budget_block(budget, chat_record.currency)
-    await message.answer(f"{header}\n\n{body}")
+    position = today_position(
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+    )
+    today_block = _render_today_block(position, chat_record.currency)
+    parts = [f"{header}\n\n{body}"]
+    if today_block:
+        parts.append(today_block)
+    await message.answer("\n\n".join(parts))
 
 
 @router.message(Command("setpayday"))
@@ -186,6 +198,20 @@ def _render_period_overview(
         for name, amount in grouped[kind]:
             lines.append(f"• {name} — {amount:.2f}")
     return "\n".join(lines)
+
+
+def _render_today_block(pos: TodayPosition, currency: str) -> str:
+    if pos.target_day <= 0:
+        return ""
+    if pos.over:
+        return (
+            f"📍 Сегодня: потрачено {pos.today_spent:.2f} / план {pos.target_day:.2f} {currency}\n"
+            f"⚠ Превышение плана на {abs(pos.remaining):.2f} {currency}"
+        )
+    return (
+        f"📍 Сегодня: потрачено {pos.today_spent:.2f} / план {pos.target_day:.2f} {currency}\n"
+        f"Осталось на сегодня: {pos.remaining:.2f} {currency}"
+    )
 
 
 def _render_budget_block(budget, currency: str) -> str:

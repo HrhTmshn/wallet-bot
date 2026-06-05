@@ -10,6 +10,7 @@ from aiogram.types import (
     Message,
 )
 
+from wallet.domain.budget import check_today_spend
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, transaction_repo
@@ -131,7 +132,10 @@ async def on_category_picked(
 
 @router.message(AddTransaction.waiting_amount, F.text)
 async def on_amount_entered(
-    message: Message, state: FSMContext, chat_record: Chat
+    message: Message,
+    state: FSMContext,
+    chat_record: Chat,
+    conn: sqlite3.Connection,
 ) -> None:
     raw = (message.text or "").strip()
     if raw.startswith("/"):
@@ -150,17 +154,30 @@ async def on_amount_entered(
     await state.update_data(amount=amount)
     await state.set_state(AddTransaction.waiting_confirm)
 
-    preview = (
-        "Подтверди:\n\n"
-        f"{_KIND_LABELS[data['kind']]}\n"
-        f"Категория: {data['category_name']}\n"
-        f"Сумма: {amount:.2f} {chat_record.currency}"
-    )
+    preview_lines = [
+        "Подтверди:",
+        "",
+        _KIND_LABELS[data["kind"]],
+        f"Категория: {data['category_name']}",
+        f"Сумма: {amount:.2f} {chat_record.currency}",
+    ]
+    if data["kind"] == "expense":
+        check = check_today_spend(
+            conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+            new_amount=amount,
+        )
+        if check.over:
+            preview_lines.append("")
+            preview_lines.append(
+                f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat_record.currency}. "
+                f"После операции будет {check.today_after:.2f}, "
+                f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+            )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")],
         _CANCEL_BUTTON,
     ])
-    await message.answer(preview, reply_markup=kb)
+    await message.answer("\n".join(preview_lines), reply_markup=kb)
 
 
 @router.callback_query(AddTransaction.waiting_confirm, F.data == "addok")

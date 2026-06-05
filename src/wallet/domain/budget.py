@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from math import ceil
 
-from wallet.infra.clock import cycle_bounds_utc, now_utc
+from wallet.infra.clock import cycle_bounds_utc, now_utc, today_bounds_utc
 from wallet.storage import transaction_repo
 
 
@@ -59,4 +59,65 @@ def build_cycle_budget(
         income_total=totals.get("income", 0.0),
         saving_total=totals.get("saving", 0.0),
         expense_total=totals.get("expense", 0.0),
+    )
+
+
+@dataclass(frozen=True)
+class SpendCheck:
+    today_spent: float
+    today_after: float
+    target_day: float
+    over: bool
+    by: float
+
+
+@dataclass(frozen=True)
+class TodayPosition:
+    today_spent: float
+    target_day: float
+    remaining: float
+    over: bool
+
+
+def today_position(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    tz_name: str,
+    pay_day: int | None,
+) -> TodayPosition:
+    today_start, today_end = today_bounds_utc(tz_name)
+    today_totals = transaction_repo.sum_by_kind(conn, chat_id, today_start, today_end)
+    today_spent = today_totals.get("expense", 0.0)
+    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).target_day()
+    return TodayPosition(
+        today_spent=today_spent,
+        target_day=target,
+        remaining=target - today_spent,
+        over=target > 0 and today_spent > target,
+    )
+
+
+def check_today_spend(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    tz_name: str,
+    pay_day: int | None,
+    *,
+    new_amount: float,
+) -> SpendCheck:
+    today_start, today_end = today_bounds_utc(tz_name)
+    today_totals = transaction_repo.sum_by_kind(conn, chat_id, today_start, today_end)
+    today_spent = today_totals.get("expense", 0.0)
+    today_after = today_spent + new_amount
+
+    budget = build_cycle_budget(conn, chat_id, tz_name, pay_day)
+    target = budget.target_day()
+    over = target > 0 and today_after > target
+    by = max(0.0, today_after - target) if over else 0.0
+    return SpendCheck(
+        today_spent=today_spent,
+        today_after=today_after,
+        target_day=target,
+        over=over,
+        by=by,
     )

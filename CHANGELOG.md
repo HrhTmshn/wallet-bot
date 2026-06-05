@@ -1,5 +1,22 @@
 # Changelog
 
+## [v_0.6.0] - 2026-06-06
+### Added
+- `wallet/domain/budget.py`:
+  - `SpendCheck` + `check_today_spend(conn, chat_id, tz, pay_day, *, new_amount)` — returns whether the new expense pushes today's total over `target_day`, with `today_spent`, `today_after`, `target_day`, `over`, `by`.
+  - `TodayPosition` + `today_position(conn, chat_id, tz, pay_day)` — read-only "where do I stand today" snapshot: `today_spent`, `target_day`, `remaining` (signed), `over`.
+- Inline over-budget warning in both intake paths, shown only when the new amount pushes today's expenses over `target_day`:
+  - `/add` FSM confirm preview (only for `kind=expense`): `⚠ Сегодня уже потрачено X. После операции будет Y, таргет Z. Превышение: +N.`
+  - AI text/voice preview: same warning, computed against the sum of all `expense` items in the parsed batch (income/saving rows don't trigger it).
+- `/balance` and `/day` now include a "today" block at the bottom:
+  - Under plan: `📍 Сегодня: потрачено X / план Y\nОсталось на сегодня: Z`
+  - Over plan: `📍 Сегодня: потрачено X / план Y\n⚠ Превышение плана на N`
+  - Suppressed entirely when `target_day == 0` (no income recorded → no plan to overspend).
+- Nine unit tests in `tests/test_spend_check.py` covering: under target, over target, accumulation of today's expenses, zero-budget edge case, savings reducing target, pay-day cycle target length, and `today_position` paths (under / over / no target).
+
+### Changed
+- `transactions.py::on_amount_entered` now takes `conn` from DI to look up today's expenses for the warning block.
+
 ## [v_0.5.0] - 2026-06-05
 ### Added
 - `wallet/telegram/routers/reports.py` — five commands available in any active chat:

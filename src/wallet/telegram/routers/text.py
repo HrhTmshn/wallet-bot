@@ -19,6 +19,7 @@ from wallet.ai.interfaces import (
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
+from wallet.domain.budget import SpendCheck, check_today_spend
 from wallet.domain.models import Chat, TransactionSource
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
@@ -242,7 +243,17 @@ async def _run_intake_pipeline(
         "source": source,
     })
 
-    preview = _render_preview(valid, chat_record.currency, result.confidence)
+    warning: str | None = None
+    expense_total = sum(t.amount for t in valid if t.kind == "expense")
+    if expense_total > 0:
+        check = check_today_spend(
+            conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+            new_amount=expense_total,
+        )
+        if check.over:
+            warning = _render_warning(check, chat_record.currency)
+
+    preview = _render_preview(valid, chat_record.currency, result.confidence, warning)
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
         InlineKeyboardButton(text="🔄 Неверно", callback_data="txc:retry"),
@@ -251,7 +262,12 @@ async def _run_intake_pipeline(
     await message.reply(preview, reply_markup=kb)
 
 
-def _render_preview(items: list[ParsedTransaction], currency: str, confidence: float) -> str:
+def _render_preview(
+    items: list[ParsedTransaction],
+    currency: str,
+    confidence: float,
+    warning: str | None = None,
+) -> str:
     lines = ["Распознал, подтверди:\n"]
     total = 0.0
     for t in items:
@@ -266,7 +282,18 @@ def _render_preview(items: list[ParsedTransaction], currency: str, confidence: f
         lines.append(f"\nИтого: {total:.2f} {currency}")
     if confidence < 0.7:
         lines.append(f"\n⚠ Уверенность: {int(confidence * 100)}%")
+    if warning:
+        lines.append("")
+        lines.append(warning)
     return "\n".join(lines)
+
+
+def _render_warning(check: SpendCheck, currency: str) -> str:
+    return (
+        f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {currency}. "
+        f"После операции будет {check.today_after:.2f}, "
+        f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+    )
 
 
 def _get_or_create_category(
