@@ -1,0 +1,23 @@
+from typing import Protocol
+
+from wallet.ai.schemas import ChatContext, ExtractedIntent
+
+
+class IntentExtractor(Protocol):
+    async def extract(self, text: str, ctx: ChatContext) -> ExtractedIntent: ...
+
+
+class TranscriptionProvider(Protocol):
+    async def transcribe(self, audio: bytes, mime: str, lang_hint: str = "ru") -> str: ...
+
+
+class AIProviderError(Exception):
+    pass
+
+
+class AIRateLimited(AIProviderError):
+    pass
+
+
+class AIBadResponse(AIProviderError):
+    pass

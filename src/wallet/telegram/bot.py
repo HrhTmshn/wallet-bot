@@ -3,27 +3,36 @@ import sqlite3
 
 from aiogram import Bot, Dispatcher
 
+from wallet.ai.interfaces import IntentExtractor
 from wallet.config import Config
 from wallet.infra.log import get_logger
 from wallet.telegram.middlewares.auth import AuthMiddleware
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import common as common_router
+from wallet.telegram.routers import text as text_router
 from wallet.telegram.routers import transactions as transactions_router
 
 logger = get_logger("telegram")
 
 
 class WalletBot:
-    def __init__(self, cfg: Config, conn: sqlite3.Connection):
+    def __init__(
+        self,
+        cfg: Config,
+        conn: sqlite3.Connection,
+        extractor: IntentExtractor,
+    ):
         self.cfg = cfg
         self.conn = conn
+        self.extractor = extractor
         self.bot = Bot(token=cfg.telegram_bot_token)
         self.dp = Dispatcher()
         self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
         self.dp.include_router(admin_router.build_router(cfg.telegram_admin_id))
         self.dp.include_router(auth_router.router)
         self.dp.include_router(transactions_router.router)
+        self.dp.include_router(text_router.router)
         self.dp.include_router(common_router.router)
         self._polling_task: asyncio.Task | None = None
 
@@ -36,7 +45,12 @@ class WalletBot:
             raise
         logger.info("start polling")
         self._polling_task = asyncio.create_task(
-            self.dp.start_polling(self.bot, handle_signals=False, conn=self.conn)
+            self.dp.start_polling(
+                self.bot,
+                handle_signals=False,
+                conn=self.conn,
+                extractor=self.extractor,
+            )
         )
         try:
             await self._polling_task

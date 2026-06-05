@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import groq
+from pydantic import ValidationError
+
+from wallet.ai.interfaces import AIBadResponse, AIProviderError, AIRateLimited
+from wallet.ai.prompts import SYSTEM_PROMPT, build_user_prompt
+from wallet.ai.schemas import ChatContext, ExtractedIntent
+from wallet.infra.log import get_logger
+
+logger = get_logger("ai.groq")
+
+DEFAULT_MODEL = "llama-3.3-70b-versatile"
+
+
+class GroqIntentExtractor:
+    def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
+        self._client = groq.AsyncGroq(api_key=api_key)
+        self._model = model
+
+    async def extract(self, text: str, ctx: ChatContext) -> ExtractedIntent:
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_user_prompt(text, ctx)},
+        ]
+        content = await self._chat(messages)
+        try:
+            return ExtractedIntent.model_validate_json(content)
+        except ValidationError as e:
+            logger.warning("schema mismatch on first try, retrying with hint: %s", e)
+            messages.append({"role": "assistant", "content": content})
+            messages.append({
+                "role": "user",
+                "content": (
+                    "Предыдущий ответ не прошёл валидацию. "
+                    "Верни СТРОГО валидный JSON по схеме ExtractedIntent, ничего лишнего. "
+                    f"Ошибка: {e.errors()[:3]}"
+                ),
+            })
+            retry_content = await self._chat(messages)
+            try:
+                return ExtractedIntent.model_validate_json(retry_content)
+            except ValidationError as e2:
+                raise AIBadResponse(f"schema mismatch after retry: {e2}") from e2
+
+    async def _chat(self, messages: list[dict]) -> str:
+        try:
+            resp = await self._client.chat.completions.create(
+                model=self._model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+        except groq.RateLimitError as e:
+            raise AIRateLimited(str(e)) from e
+        except (groq.APIConnectionError, groq.APITimeoutError) as e:
+            raise AIRateLimited(f"transient: {e}") from e
+        except groq.APIError as e:
+            raise AIProviderError(str(e)) from e
+
+        content = resp.choices[0].message.content if resp.choices else None
+        if not content:
+            raise AIBadResponse("empty response from groq")
+        return content

@@ -1,5 +1,22 @@
 # Changelog
 
+## [v_0.3.0] - 2026-06-05
+### Added
+- `wallet/ai/` package: `IntentExtractor` Protocol, pydantic schemas (`ChatContext`, `ParsedTransaction`, `ExtractedIntent`, `CategoryHint`), example-driven system prompt, and a small exception hierarchy (`AIProviderError` / `AIRateLimited` / `AIBadResponse`).
+- GROQ Llama-3.3-70B provider (`ai/groq_provider.py`) using `response_format=json_object` with a single-shot retry that feeds the previous invalid JSON + validation error back to the model.
+- Gemini 2.5 Flash provider (`ai/gemini_provider.py`) using the new `google-genai` SDK, with `response_schema=ExtractedIntent` and 429/5xx mapped to `AIRateLimited`.
+- Provider router (`ai/router.py`) — `FallbackIntentExtractor` switches from primary to fallback on `AIRateLimited` / `AIBadResponse` / `AIProviderError`. Wired in `__main__.py` as GROQ primary + Gemini fallback.
+- Free-text intake router (`wallet/telegram/routers/text.py`) — for active chats, any non-command text runs through the extractor → preview (✅ Подтвердить / 🔄 Неверно / ❌ Отмена) → write via `transaction_repo`. Handles multi-transaction messages, auto-creates new categories on `is_new_category=true` (un-archiving if needed), surfaces `clarification_needed` when AI is unsure, caps input at 500 chars.
+- `ConfirmExtracted` FSM state. While the user is in this state, additional free text gets a hint to use the inline buttons or `/cancel`; the existing `/cancel` from transactions router clears the state.
+- Eight unit tests in `tests/test_ai_router.py` covering router fallback paths (rate-limited / bad response / provider error / both fail), TZ-aware datetime validation, and full payload round-trip.
+
+### Changed
+- `WalletBot.__init__` now requires an `IntentExtractor`; dispatcher injects it into handlers via `start_polling(..., extractor=extractor)` (same DI pattern as `conn`).
+- Router include order is now `admin → auth → transactions → text → common`. `text` sits before `common` so the catch-all echo doesn't swallow free text, and inside `transactions` FSM (e.g. `/add` waiting_amount) state-bound handlers still match first.
+- Replaced `google-generativeai` (deprecated by Google) with `google-genai>=1.0` in `pyproject.toml` / `requirements.txt`. Venv rebuilt from scratch — orphaned transitive deps (`google-api-python-client`, `google-ai-generativelanguage`, `proto-plus`, `httplib2`, `grpcio`, etc.) gone; install footprint shrunk from ~67 to 50 packages.
+- Gemini default model bumped from `gemini-2.0-flash` to `gemini-2.5-flash`: the older one returns `429 limit:0` on the project's free tier.
+- Dropped `Field(gt=0)` from `ParsedTransaction.amount` and `Field(ge=0.0, le=1.0)` from `ExtractedIntent.confidence` — Gemini's schema converter rejects OpenAPI `exclusiveMinimum`/`maximum`. Validation moved into the pipeline: transactions with `amount <= 0` are filtered out before showing the preview.
+
 ## [v_0.2.0] - 2026-06-05
 ### Added
 - Migration `002_categories_transactions.sql`: `categories` (per-chat with `UNIQUE(chat_id, name)`, `is_archived` flag, `kind` ∈ income/expense/saving) and `transactions` (per-chat with `category_id` FK, `amount` REAL, `kind`, `occurred_at` UTC, `source` ∈ text/voice/receipt/manual, plus `raw_input`, `ai_confidence`, `added_by_tg_user_id` audit fields). Indexed `transactions(chat_id, occurred_at)` for upcoming period queries.
