@@ -3,7 +3,7 @@ import sqlite3
 
 from aiogram import Bot, Dispatcher
 
-from wallet.ai.interfaces import IntentExtractor
+from wallet.ai.interfaces import IntentExtractor, TranscriptionProvider
 from wallet.config import Config
 from wallet.infra.log import get_logger
 from wallet.telegram.middlewares.auth import AuthMiddleware
@@ -22,10 +22,12 @@ class WalletBot:
         cfg: Config,
         conn: sqlite3.Connection,
         extractor: IntentExtractor,
+        transcriber: TranscriptionProvider,
     ):
         self.cfg = cfg
         self.conn = conn
         self.extractor = extractor
+        self.transcriber = transcriber
         self.bot = Bot(token=cfg.telegram_bot_token)
         self.dp = Dispatcher()
         self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
@@ -50,6 +52,7 @@ class WalletBot:
                 handle_signals=False,
                 conn=self.conn,
                 extractor=self.extractor,
+                transcriber=self.transcriber,
             )
         )
         try:

@@ -3,6 +3,7 @@ import sys
 from wallet.ai.gemini_provider import GeminiIntentExtractor
 from wallet.ai.groq_provider import GroqIntentExtractor
 from wallet.ai.router import FallbackIntentExtractor
+from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
@@ -41,8 +42,9 @@ def main() -> int:
             primary=GroqIntentExtractor(api_key=cfg.groq_api_key),
             fallback=GeminiIntentExtractor(api_key=cfg.google_ai_studio_api_key),
         )
+        transcriber = GroqWhisperTranscriber(api_key=cfg.groq_api_key)
 
-        bot = WalletBot(cfg, conn, extractor)
+        bot = WalletBot(cfg, conn, extractor, transcriber)
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
 
         try:

@@ -1,6 +1,7 @@
 import sqlite3
+from io import BytesIO
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
@@ -15,9 +16,10 @@ from wallet.ai.interfaces import (
     AIProviderError,
     AIRateLimited,
     IntentExtractor,
+    TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
-from wallet.domain.models import Chat
+from wallet.domain.models import Chat, TransactionSource
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, transaction_repo
@@ -34,6 +36,7 @@ _KIND_LABELS = {
 }
 
 MAX_INPUT_CHARS = 500
+MAX_VOICE_SECONDS = 120
 
 
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/"))
@@ -52,47 +55,64 @@ async def on_free_text(
             f"Слишком длинно ({len(text)} симв.). Опиши покупки покороче."
         )
         return
-
-    cats = category_repo.list_for_chat(conn, chat_record.id)
-    ctx = ChatContext(
-        now_utc=now_utc(),
-        timezone=chat_record.timezone,
-        currency=chat_record.currency,
-        categories=[CategoryHint(name=c.name, kind=c.kind) for c in cats],
+    await _run_intake_pipeline(
+        message, text, state, conn, chat_record, extractor, source="text"
     )
+
+
+@router.message(StateFilter(None), F.voice)
+async def on_free_voice(
+    message: Message,
+    state: FSMContext,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    extractor: IntentExtractor,
+    transcriber: TranscriptionProvider,
+    bot: Bot,
+) -> None:
+    voice = message.voice
+    if voice is None or not voice.file_id:
+        return
+    if voice.duration and voice.duration > MAX_VOICE_SECONDS:
+        await message.reply(
+            f"Голосовое слишком длинное ({voice.duration}с, лимит {MAX_VOICE_SECONDS}с). "
+            "Запиши покороче."
+        )
+        return
+
     try:
-        result = await extractor.extract(text, ctx)
+        buf = BytesIO()
+        await bot.download(voice, destination=buf)
+        buf.seek(0)
+        audio = buf.read()
+    except Exception:
+        logger.exception("voice download failed chat=%s", chat_record.id)
+        await message.reply("Не получилось скачать голосовое. Попробуй ещё раз.")
+        return
+
+    try:
+        transcript = await transcriber.transcribe(audio, mime="audio/ogg")
     except AIRateLimited:
-        await message.reply("AI-провайдер занят. Попробуй через минуту.")
+        await message.reply("Whisper занят. Попробуй через минуту или напиши текстом.")
         return
     except (AIBadResponse, AIProviderError):
-        logger.exception("AI provider failed for chat=%s", chat_record.id)
-        await message.reply("Не получилось разобрать. Попробуй переформулировать или /add.")
+        logger.exception("whisper failed chat=%s", chat_record.id)
+        await message.reply("Не получилось распознать голос. Попробуй текстом.")
         return
 
-    valid = [t for t in result.transactions if t.amount > 0]
-    if not valid:
-        if result.clarification_needed:
-            await message.reply(result.clarification_needed)
+    if not transcript:
+        await message.reply("Не расслышал. Попробуй ещё раз чётче или текстом.")
         return
 
-    await state.set_state(ConfirmExtracted.waiting)
-    await state.set_data({
-        "raw_text": text,
-        "transactions": [t.model_dump(mode="json") for t in valid],
-    })
-
-    preview = _render_preview(valid, chat_record.currency, result.confidence)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
-        InlineKeyboardButton(text="🔄 Неверно", callback_data="txc:retry"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data="txc:no"),
-    ]])
-    await message.reply(preview, reply_markup=kb)
+    await message.reply(f"🎙 Распознал: «{transcript}»")
+    await _run_intake_pipeline(
+        message, transcript, state, conn, chat_record, extractor, source="voice"
+    )
 
 
 @router.message(ConfirmExtracted.waiting, F.text & ~F.text.startswith("/"))
-async def on_text_during_confirm(message: Message) -> None:
+@router.message(ConfirmExtracted.waiting, F.voice)
+async def on_input_during_confirm(message: Message) -> None:
     await message.reply(
         "Сначала подтверди или отмени предыдущий ввод кнопками выше (или /cancel)."
     )
@@ -108,6 +128,7 @@ async def on_confirm_ok(
     data = await state.get_data()
     tx_dicts = data.get("transactions") or []
     raw_text = data.get("raw_text") or ""
+    source: TransactionSource = data.get("source") or "text"
     added_by = callback.from_user.id if callback.from_user else None
 
     saved: list[tuple[str, float, str]] = []
@@ -128,15 +149,15 @@ async def on_confirm_ok(
             category_id=cat.id,
             amount=t.amount,
             kind=t.kind,
-            source="text",
+            source=source,
             occurred_at=t.occurred_at,
             raw_input=raw_text,
             added_by_tg_user_id=added_by,
         )
         saved.append((t.kind, t.amount, cat.name))
         logger.info(
-            "ai-tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s",
-            tx.id, chat_record.id, tx.kind, tx.amount, cat.name,
+            "ai-tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s source=%s",
+            tx.id, chat_record.id, tx.kind, tx.amount, cat.name, source,
         )
 
     await state.clear()
@@ -180,6 +201,54 @@ async def on_confirm_no(callback: CallbackQuery, state: FSMContext) -> None:
         except Exception:
             pass
     await callback.answer("Отменено")
+
+
+async def _run_intake_pipeline(
+    message: Message,
+    text: str,
+    state: FSMContext,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    extractor: IntentExtractor,
+    source: TransactionSource,
+) -> None:
+    cats = category_repo.list_for_chat(conn, chat_record.id)
+    ctx = ChatContext(
+        now_utc=now_utc(),
+        timezone=chat_record.timezone,
+        currency=chat_record.currency,
+        categories=[CategoryHint(name=c.name, kind=c.kind) for c in cats],
+    )
+    try:
+        result = await extractor.extract(text, ctx)
+    except AIRateLimited:
+        await message.reply("AI-провайдер занят. Попробуй через минуту.")
+        return
+    except (AIBadResponse, AIProviderError):
+        logger.exception("AI provider failed for chat=%s", chat_record.id)
+        await message.reply("Не получилось разобрать. Попробуй переформулировать или /add.")
+        return
+
+    valid = [t for t in result.transactions if t.amount > 0]
+    if not valid:
+        if result.clarification_needed:
+            await message.reply(result.clarification_needed)
+        return
+
+    await state.set_state(ConfirmExtracted.waiting)
+    await state.set_data({
+        "raw_text": text,
+        "transactions": [t.model_dump(mode="json") for t in valid],
+        "source": source,
+    })
+
+    preview = _render_preview(valid, chat_record.currency, result.confidence)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
+        InlineKeyboardButton(text="🔄 Неверно", callback_data="txc:retry"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data="txc:no"),
+    ]])
+    await message.reply(preview, reply_markup=kb)
 
 
 def _render_preview(items: list[ParsedTransaction], currency: str, confidence: float) -> str:

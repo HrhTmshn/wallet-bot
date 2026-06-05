@@ -1,5 +1,17 @@
 # Changelog
 
+## [v_0.4.0] - 2026-06-05
+### Added
+- `wallet/ai/whisper_provider.py` — `GroqWhisperTranscriber` using `whisper-large-v3`. Sends audio as `("voice.ogg", bytes, "audio/ogg")`, returns plain transcript text. Maps `RateLimitError` / connection / timeout to `AIRateLimited`, generic `APIError` to `AIProviderError`.
+- Voice handler in `wallet/telegram/routers/text.py` (`StateFilter(None) & F.voice`): downloads OGG via `bot.download(...)` into memory, runs through Whisper, echoes `🎙 Распознал: «...»`, then feeds the transcript into the shared intake pipeline. Rejects messages longer than `MAX_VOICE_SECONDS = 120`.
+- `ConfirmExtracted.waiting` state now also rejects parallel voice messages (same hint handler stacked for `F.text` and `F.voice`).
+- Five unit tests in `tests/test_whisper_provider.py` against a mocked GROQ client: plain-string transcript, whitespace stripping, object response with `.text` attr, missing `.text` → `AIBadResponse`, custom `lang_hint` propagation.
+
+### Changed
+- Extracted shared intake logic in `text.py` into `_run_intake_pipeline(message, text, state, conn, chat_record, extractor, source)`. Both text and voice handlers now share the same extract → filter → preview → confirm → write flow.
+- `transaction_repo.create` is called with `source="voice"` for voice-originated transactions (previously always `"text"`); the confirm callback reads `source` out of FSM state.
+- `WalletBot.__init__` now also requires a `TranscriptionProvider`; dispatcher injects it into handlers via `start_polling(..., transcriber=transcriber)`. `__main__.py` constructs `GroqWhisperTranscriber(api_key=cfg.groq_api_key)` next to the text extractor.
+
 ## [v_0.3.0] - 2026-06-05
 ### Added
 - `wallet/ai/` package: `IntentExtractor` Protocol, pydantic schemas (`ChatContext`, `ParsedTransaction`, `ExtractedIntent`, `CategoryHint`), example-driven system prompt, and a small exception hierarchy (`AIProviderError` / `AIRateLimited` / `AIBadResponse`).
