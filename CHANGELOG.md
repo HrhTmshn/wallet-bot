@@ -1,6 +1,18 @@
 # Changelog
 
-## [v_0.1.0] - 2026-06-05
+## [v_0.2.0] - 2026-06-05
+### Added
+- Migration `002_categories_transactions.sql`: `categories` (per-chat with `UNIQUE(chat_id, name)`, `is_archived` flag, `kind` ∈ income/expense/saving) and `transactions` (per-chat with `category_id` FK, `amount` REAL, `kind`, `occurred_at` UTC, `source` ∈ text/voice/receipt/manual, plus `raw_input`, `ai_confidence`, `added_by_tg_user_id` audit fields). Indexed `transactions(chat_id, occurred_at)` for upcoming period queries.
+- `wallet/storage/{category_repo,transaction_repo}.py` — function-style repositories returning `Category` / `Transaction` frozen dataclasses (added to `wallet/domain/models.py`).
+- `wallet/storage/seed.py` — `DEFAULT_CATEGORIES` (13 entries: 3 income, 9 expense, 1 saving) and idempotent `seed_categories_for_chat(conn, chat_id)`.
+- Seed hook in approval flow: `auth:approve` callback now seeds default categories for the freshly-approved chat. Admin's auto-bootstrapped chat is seeded inside the middleware right after `ensure_admin_chat`.
+- Self-healing startup step `_backfill_seed_categories(conn)` in `__main__.py` — iterates active chats and seeds any that have zero categories. Fixes DBs that were created before this stage (idempotent for everything else).
+- `wallet/telegram/states.py` + `wallet/telegram/routers/transactions.py` — `/add` FSM command. Flow: pick kind (`💰 Доход / 💸 Расход / 🐷 Накопление`) → pick category from chat's categories (filtered by chosen kind, 2 per row) → enter amount as free text (accepts `.` and `,` as decimal separator, rejects zero/negative, rejects messages starting with `/` to let other commands through) → confirm preview with currency from chat → write to DB. `/cancel` and `❌ Отмена` callback exit FSM at any step.
+- Eight new unit tests in `tests/test_storage.py` covering category CRUD, archived filtering, `UNIQUE(chat_id, name)` constraint, seed idempotency, transaction create, and period/kind filtering.
+
+### Changed
+- `WalletBot` includes routers in order admin → auth → transactions → common. Order matters: transactions router has FSM-state-bound handlers that must see updates before the `common` catch-all echo can swallow them.
+- Tests `test_migrations_apply_once` and `test_migrations_idempotent_on_second_run` now derive the expected version from the actual migration files (instead of a hard-coded `1`), so they survive future migrations without edits.
 ### Added
 - Storage layer with stdlib `sqlite3` and a migration runner driven by a `schema_version` table. Initial schema (`wallet/migrations/001_init.sql`): `chats` (telegram_chat_id, kind, title, status, currency, timezone, audit timestamps) and `telegram_users` (audit-only profile info). Connection opens with `check_same_thread=False`, `journal_mode=WAL`, and `foreign_keys=ON`.
 - `wallet/storage/{chat_repo,user_repo}.py` — thin function-style repositories returning frozen dataclasses from `wallet/domain/models.py`. `chat_repo.ensure_admin_chat` is idempotent and bootstraps the admin's private chat as `active`.

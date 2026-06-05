@@ -8,7 +8,7 @@ from aiogram.types import User as TgUser
 
 from wallet.infra.log import get_logger
 from wallet.services import auth_service
-from wallet.storage import chat_repo, user_repo
+from wallet.storage import chat_repo, seed, user_repo
 
 logger = get_logger("middleware.auth")
 
@@ -51,7 +51,11 @@ class AuthMiddleware(BaseMiddleware):
             chat = chat_repo.ensure_admin_chat(
                 self.conn, tg_chat.id, _title_for(tg_chat, tg_user)
             )
-            logger.info("admin chat bootstrapped tg_chat_id=%s", tg_chat.id)
+            inserted = seed.seed_categories_for_chat(self.conn, chat.id)
+            logger.info(
+                "admin chat bootstrapped tg_chat_id=%s, seeded %d categories",
+                tg_chat.id, inserted,
+            )
 
         if chat is None:
             chat = chat_repo.create_pending(

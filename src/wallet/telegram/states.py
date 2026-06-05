@@ -1,0 +1,8 @@
+from aiogram.fsm.state import State, StatesGroup
+
+
+class AddTransaction(StatesGroup):
+    waiting_kind = State()
+    waiting_category = State()
+    waiting_amount = State()
+    waiting_confirm = State()

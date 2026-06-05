@@ -4,6 +4,8 @@ from typing import Literal
 
 ChatKind = Literal["private", "group", "supergroup", "channel"]
 ChatStatus = Literal["pending", "active", "blocked"]
+TransactionKind = Literal["income", "expense", "saving"]
+TransactionSource = Literal["text", "voice", "receipt", "manual"]
 
 
 @dataclass(frozen=True)
@@ -32,3 +34,28 @@ class TelegramUser:
             return f"@{self.username}"
         name = " ".join(p for p in (self.first_name, self.last_name) if p)
         return name or f"id:{self.telegram_user_id}"
+
+
+@dataclass(frozen=True)
+class Category:
+    id: int
+    chat_id: int
+    name: str
+    kind: TransactionKind
+    is_archived: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Transaction:
+    id: int
+    chat_id: int
+    category_id: int
+    amount: float
+    kind: TransactionKind
+    occurred_at: datetime
+    source: TransactionSource
+    raw_input: str | None
+    ai_confidence: float | None
+    added_by_tg_user_id: int | None
+    created_at: datetime

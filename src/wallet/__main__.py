@@ -3,6 +3,7 @@ import sys
 from wallet.config import load_config
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
+from wallet.storage import category_repo, chat_repo, seed
 from wallet.storage.db import connect, run_migrations
 from wallet.telegram.bot import WalletBot
 from wallet.tray import Tray
@@ -31,6 +32,7 @@ def main() -> int:
     try:
         schema_version = run_migrations(conn)
         logger.info("db ready at %s, schema_version=%s", db_path, schema_version)
+        _backfill_seed_categories(conn)
 
         bot = WalletBot(cfg, conn)
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
@@ -44,6 +46,17 @@ def main() -> int:
 
     logger.info("exited cleanly")
     return 0
+
+
+def _backfill_seed_categories(conn) -> None:
+    logger = get_logger()
+    for chat in chat_repo.list_by_status(conn, "active"):
+        if not category_repo.list_for_chat(conn, chat.id, include_archived=True):
+            inserted = seed.seed_categories_for_chat(conn, chat.id)
+            logger.info(
+                "backfilled %d categories for active chat tg_chat_id=%s",
+                inserted, chat.telegram_chat_id,
+            )
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from wallet.telegram.middlewares.auth import AuthMiddleware
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import common as common_router
+from wallet.telegram.routers import transactions as transactions_router
 
 logger = get_logger("telegram")
 
@@ -22,6 +23,7 @@ class WalletBot:
         self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
         self.dp.include_router(admin_router.build_router(cfg.telegram_admin_id))
         self.dp.include_router(auth_router.router)
+        self.dp.include_router(transactions_router.router)
         self.dp.include_router(common_router.router)
         self._polling_task: asyncio.Task | None = None
 

@@ -4,7 +4,7 @@ from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery
 
 from wallet.infra.log import get_logger
-from wallet.storage import chat_repo
+from wallet.storage import chat_repo, seed
 
 logger = get_logger("router.auth")
 
@@ -45,6 +45,9 @@ async def on_auth_action(
         return
 
     if action == "approve":
+        inserted = seed.seed_categories_for_chat(conn, chat.id)
+        if inserted:
+            logger.info("seeded %d default categories for chat_id=%s", inserted, target_chat_id)
         try:
             await bot.send_message(
                 target_chat_id, "Access granted. You can use the bot now."
