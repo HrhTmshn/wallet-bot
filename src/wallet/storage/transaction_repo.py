@@ -17,6 +17,7 @@ def create(
     raw_input: str | None = None,
     ai_confidence: float | None = None,
     added_by_tg_user_id: int | None = None,
+    is_lump_sum: bool = False,
 ) -> Transaction:
     when = (occurred_at or now_utc()).isoformat(timespec="seconds")
     created = now_utc().isoformat(timespec="seconds")
@@ -24,11 +25,12 @@ def create(
         cur = conn.execute(
             """INSERT INTO transactions
                (chat_id, category_id, amount, kind, occurred_at, source,
-                raw_input, ai_confidence, added_by_tg_user_id, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                raw_input, ai_confidence, added_by_tg_user_id, created_at, is_lump_sum)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 chat_id, category_id, amount, kind, when, source,
                 raw_input, ai_confidence, added_by_tg_user_id, created,
+                1 if is_lump_sum else 0,
             ),
         )
     tx = get_by_id(conn, cur.lastrowid)
@@ -111,6 +113,46 @@ def aggregate_by_category(
     return [(r["name"], r["kind"], float(r["total"])) for r in rows]
 
 
+def sum_lump_in_period(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> float:
+    row = conn.execute(
+        """SELECT COALESCE(SUM(amount), 0) AS total
+           FROM transactions
+           WHERE chat_id = ? AND occurred_at >= ? AND occurred_at < ?
+             AND kind = 'expense' AND is_lump_sum = 1""",
+        (
+            chat_id,
+            start_utc.isoformat(timespec="seconds"),
+            end_utc.isoformat(timespec="seconds"),
+        ),
+    ).fetchone()
+    return float(row["total"])
+
+
+def sum_today_non_lump(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> float:
+    row = conn.execute(
+        """SELECT COALESCE(SUM(amount), 0) AS total
+           FROM transactions
+           WHERE chat_id = ? AND occurred_at >= ? AND occurred_at < ?
+             AND kind = 'expense' AND is_lump_sum = 0""",
+        (
+            chat_id,
+            start_utc.isoformat(timespec="seconds"),
+            end_utc.isoformat(timespec="seconds"),
+        ),
+    ).fetchone()
+    return float(row["total"])
+
+
 def _row_to_transaction(row: sqlite3.Row) -> Transaction:
     return Transaction(
         id=row["id"],
@@ -124,4 +166,5 @@ def _row_to_transaction(row: sqlite3.Row) -> Transaction:
         ai_confidence=row["ai_confidence"],
         added_by_tg_user_id=row["added_by_tg_user_id"],
         created_at=datetime.fromisoformat(row["created_at"]),
+        is_lump_sum=bool(row["is_lump_sum"]) if "is_lump_sum" in row.keys() else False,
     )

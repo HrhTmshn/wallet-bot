@@ -1,0 +1,1 @@
+ALTER TABLE transactions ADD COLUMN is_lump_sum INTEGER NOT NULL DEFAULT 0;

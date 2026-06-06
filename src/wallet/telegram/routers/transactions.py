@@ -151,33 +151,30 @@ async def on_amount_entered(
         return
 
     data = await state.get_data()
-    await state.update_data(amount=amount)
+    await state.update_data(amount=amount, is_lump_sum=False)
     await state.set_state(AddTransaction.waiting_confirm)
 
-    preview_lines = [
-        "Подтверди:",
-        "",
-        _KIND_LABELS[data["kind"]],
-        f"Категория: {data['category_name']}",
-        f"Сумма: {amount:.2f} {chat_record.currency}",
-    ]
-    if data["kind"] == "expense":
-        check = check_today_spend(
-            conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
-            new_amount=amount,
-        )
-        if check.over:
-            preview_lines.append("")
-            preview_lines.append(
-                f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat_record.currency}. "
-                f"После операции будет {check.today_after:.2f}, "
-                f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
-            )
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")],
-        _CANCEL_BUTTON,
-    ])
-    await message.answer("\n".join(preview_lines), reply_markup=kb)
+    text, kb = _render_add_confirm(data, amount, False, chat_record, conn)
+    await message.answer(text, reply_markup=kb)
+
+
+@router.callback_query(AddTransaction.waiting_confirm, F.data == "addlump")
+async def on_toggle_add_lump(
+    callback: CallbackQuery,
+    state: FSMContext,
+    chat_record: Chat,
+    conn: sqlite3.Connection,
+) -> None:
+    data = await state.get_data()
+    new_lump = not bool(data.get("is_lump_sum", False))
+    await state.update_data(is_lump_sum=new_lump)
+    text, kb = _render_add_confirm(data, data["amount"], new_lump, chat_record, conn)
+    if callback.message is not None:
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            pass
+    await callback.answer("Тип переключён")
 
 
 @router.callback_query(AddTransaction.waiting_confirm, F.data == "addok")
@@ -185,6 +182,7 @@ async def on_confirm(
     callback: CallbackQuery, state: FSMContext, conn: sqlite3.Connection
 ) -> None:
     data = await state.get_data()
+    is_lump = bool(data.get("is_lump_sum", False))
     tx = transaction_repo.create(
         conn,
         chat_id=data["chat_db_id"],
@@ -193,20 +191,53 @@ async def on_confirm(
         kind=data["kind"],
         source="manual",
         added_by_tg_user_id=callback.from_user.id if callback.from_user else None,
+        is_lump_sum=is_lump,
     )
     await state.clear()
     if callback.message is not None:
+        lump_mark = " [разовая]" if is_lump else ""
         await callback.message.edit_text(
             f"✅ Записано (id={tx.id})\n\n"
-            f"{_KIND_LABELS[tx.kind]} · {data['category_name']} · "
+            f"{_KIND_LABELS[tx.kind]} · {data['category_name']}{lump_mark} · "
             f"{tx.amount:.2f} {data['currency']}",
             reply_markup=None,
         )
     await callback.answer("Записано")
     logger.info(
-        "tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s",
-        tx.id, data["chat_db_id"], tx.kind, tx.amount, data["category_name"],
+        "tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s lump=%s",
+        tx.id, data["chat_db_id"], tx.kind, tx.amount, data["category_name"], is_lump,
     )
+
+
+def _render_add_confirm(
+    data: dict, amount: float, is_lump: bool, chat: Chat, conn: sqlite3.Connection
+) -> tuple[str, InlineKeyboardMarkup]:
+    kind = data["kind"]
+    flag = " [разовая]" if (kind == "expense" and is_lump) else ""
+    lines = [
+        "Подтверди:",
+        "",
+        _KIND_LABELS[kind],
+        f"Категория: {data['category_name']}{flag}",
+        f"Сумма: {amount:.2f} {chat.currency}",
+    ]
+    if kind == "expense" and not is_lump:
+        check = check_today_spend(
+            conn, chat.id, chat.timezone, chat.pay_day, new_amount=amount
+        )
+        if check.over:
+            lines.append("")
+            lines.append(
+                f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat.currency}. "
+                f"После операции будет {check.today_after:.2f}, "
+                f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+            )
+    rows = [[InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")]]
+    if kind == "expense":
+        toggle_label = "🔁 Сделать ежедневной" if is_lump else "🔁 Сделать разовой"
+        rows.append([InlineKeyboardButton(text=toggle_label, callback_data="addlump")])
+    rows.append(_CANCEL_BUTTON)
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.callback_query(F.data == "addno")

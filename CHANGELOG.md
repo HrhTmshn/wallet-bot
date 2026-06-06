@@ -1,5 +1,24 @@
 # Changelog
 
+## [v_0.7.0] - 2026-06-06
+### Added
+- Lump-sum expense classification — irregular large purchases (clothing, gadgets, repair, furniture, travel, instruments, gifts) no longer break the daily target. Their amount is amortized across the remaining days of the cycle: `current_target = (available − lump_total) / days_remaining`.
+- Migration `004_transactions_lump_sum.sql`: `is_lump_sum INTEGER NOT NULL DEFAULT 0` column on `transactions`.
+- `ParsedTransaction.is_lump_sum: bool = False` in AI schema; `SYSTEM_PROMPT` extended with classification rules and two new examples (nunchaki → Спорт, multi-item jacket+coffee).
+- `transaction_repo.sum_lump_in_period` and `sum_today_non_lump` for budget-side aggregation.
+- `MonthBudget.lump_total`, `available_for_daily`, `current_target(ref)` — dynamic per-day target.
+- `today_position` and `check_today_spend` now ignore lump expenses when computing today's spend, and use `current_target` instead of static `target_day`.
+- Inline `🔁` toggle button under AI/voice preview — one per expense row — lets the user flip between "разовая" and "ежедневная" before confirm. Preview re-renders inline, warning recalculates.
+- Same toggle in `/add` manual flow: `🔁 Сделать разовой` button under "Сохранить".
+- After AI/voice confirm, the persisted message now includes the `note` from the AI extraction (e.g. `Расход · Кафе · 150 UAH — кофе`), so the chat history actually says *what* was bought, not just the category.
+- 7 new tests in `tests/test_storage_lump.py` (persistence, defaults, sum_lump_in_period, sum_today_non_lump) plus 4 budget tests for lump math (available_for_daily, current_target under different `ref`, build_cycle_budget pulling lump_total).
+- 4 new lump-aware tests in `tests/test_spend_check.py` (lump excluded from today_spent, lump in cycle lowers target, today_position ignores lump).
+
+### Changed
+- `/balance` and `/month` budget block reworked: now shows `Доступно`, `Крупные в цикле` (only when >0), `К распределению`, `Потрачено (ежедневные)`, `Остаток`, and a single `Target/день × N дн.` line. Removed the old dual "план vs факт" lines — with dynamic `current_target` the static "plan" no longer carries weight.
+- `check_today_spend` and `today_position` signatures gain a `ref: datetime | None` parameter so days-remaining math is testable without freezing the clock.
+- AI preview per-expense marker block extended: `[новая категория, разовая]` / `[ежедневная]` etc.
+
 ## [v_0.6.0] - 2026-06-06
 ### Added
 - `wallet/domain/budget.py`:

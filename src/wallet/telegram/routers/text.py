@@ -119,6 +119,41 @@ async def on_input_during_confirm(message: Message) -> None:
     )
 
 
+@router.callback_query(ConfirmExtracted.waiting, F.data.startswith("txc:lump:"))
+async def on_toggle_lump(
+    callback: CallbackQuery,
+    state: FSMContext,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        idx = int((callback.data or "").split(":", 2)[2])
+    except ValueError:
+        await callback.answer("bad index", show_alert=True)
+        return
+    data = await state.get_data()
+    tx_dicts = list(data.get("transactions") or [])
+    if not (0 <= idx < len(tx_dicts)):
+        await callback.answer("out of range", show_alert=True)
+        return
+
+    current = bool(tx_dicts[idx].get("is_lump_sum", False))
+    tx_dicts[idx]["is_lump_sum"] = not current
+    await state.update_data(transactions=tx_dicts)
+
+    items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
+    confidence = float(data.get("confidence", 1.0))
+    warning = _compute_warning(items, conn, chat_record)
+    preview = _render_preview(items, chat_record.currency, confidence, warning)
+    kb = _build_confirm_keyboard(items)
+    if callback.message is not None:
+        try:
+            await callback.message.edit_text(preview, reply_markup=kb)
+        except Exception:
+            pass
+    await callback.answer("Тип переключён")
+
+
 @router.callback_query(ConfirmExtracted.waiting, F.data == "txc:ok")
 async def on_confirm_ok(
     callback: CallbackQuery,
@@ -132,7 +167,7 @@ async def on_confirm_ok(
     source: TransactionSource = data.get("source") or "text"
     added_by = callback.from_user.id if callback.from_user else None
 
-    saved: list[tuple[str, float, str]] = []
+    saved: list[tuple[str, float, str, bool, str | None]] = []
     for raw_tx in tx_dicts:
         try:
             t = ParsedTransaction.model_validate(raw_tx)
@@ -154,11 +189,13 @@ async def on_confirm_ok(
             occurred_at=t.occurred_at,
             raw_input=raw_text,
             added_by_tg_user_id=added_by,
+            is_lump_sum=t.is_lump_sum,
         )
-        saved.append((t.kind, t.amount, cat.name))
+        saved.append((t.kind, t.amount, cat.name, t.is_lump_sum, t.note))
         logger.info(
-            "ai-tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s source=%s",
-            tx.id, chat_record.id, tx.kind, tx.amount, cat.name, source,
+            "ai-tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s "
+            "source=%s lump=%s",
+            tx.id, chat_record.id, tx.kind, tx.amount, cat.name, source, t.is_lump_sum,
         )
 
     await state.clear()
@@ -169,8 +206,10 @@ async def on_confirm_ok(
         return
 
     summary = "\n".join(
-        f"{_KIND_LABELS[k]} · {name} · {amt:.2f} {chat_record.currency}"
-        for k, amt, name in saved
+        f"{_KIND_LABELS[k]} · {name}{' [разовая]' if is_lump else ''} · "
+        f"{amt:.2f} {chat_record.currency}"
+        f"{' — ' + note if note else ''}"
+        for k, amt, name, is_lump, note in saved
     )
     if callback.message is not None:
         await callback.message.edit_text(
@@ -241,25 +280,56 @@ async def _run_intake_pipeline(
         "raw_text": text,
         "transactions": [t.model_dump(mode="json") for t in valid],
         "source": source,
+        "confidence": result.confidence,
     })
 
-    warning: str | None = None
-    expense_total = sum(t.amount for t in valid if t.kind == "expense")
-    if expense_total > 0:
-        check = check_today_spend(
-            conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
-            new_amount=expense_total,
-        )
-        if check.over:
-            warning = _render_warning(check, chat_record.currency)
-
+    warning = _compute_warning(valid, conn, chat_record)
     preview = _render_preview(valid, chat_record.currency, result.confidence, warning)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
+    kb = _build_confirm_keyboard(valid)
+    await message.reply(preview, reply_markup=kb)
+
+
+def _compute_warning(
+    items: list[ParsedTransaction], conn: sqlite3.Connection, chat: Chat
+) -> str | None:
+    expense_daily = sum(
+        t.amount for t in items if t.kind == "expense" and not t.is_lump_sum
+    )
+    if expense_daily <= 0:
+        return None
+    check = check_today_spend(
+        conn, chat.id, chat.timezone, chat.pay_day, new_amount=expense_daily
+    )
+    if not check.over:
+        return None
+    return (
+        f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat.currency}. "
+        f"После операции будет {check.today_after:.2f}, "
+        f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+    )
+
+
+def _build_confirm_keyboard(items: list[ParsedTransaction]) -> InlineKeyboardMarkup:
+    rows = [[
         InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
         InlineKeyboardButton(text="🔄 Неверно", callback_data="txc:retry"),
         InlineKeyboardButton(text="❌ Отмена", callback_data="txc:no"),
-    ]])
-    await message.reply(preview, reply_markup=kb)
+    ]]
+    # Per-expense lump toggle (works for any count — one button per expense row)
+    for idx, t in enumerate(items):
+        if t.kind != "expense":
+            continue
+        if t.is_lump_sum:
+            label = f"🔁 «{_short(t)}» → ежедневная"
+        else:
+            label = f"🔁 «{_short(t)}» → разовая"
+        rows.append([InlineKeyboardButton(text=label, callback_data=f"txc:lump:{idx}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _short(t: ParsedTransaction) -> str:
+    text = t.note or t.category_name
+    return text if len(text) <= 20 else text[:18] + "…"
 
 
 def _render_preview(
@@ -271,7 +341,12 @@ def _render_preview(
     lines = ["Распознал, подтверди:\n"]
     total = 0.0
     for t in items:
-        marker = " [новая категория]" if t.is_new_category else ""
+        flags = []
+        if t.is_new_category:
+            flags.append("новая категория")
+        if t.kind == "expense":
+            flags.append("разовая" if t.is_lump_sum else "ежедневная")
+        marker = f" [{', '.join(flags)}]" if flags else ""
         note = f" — {t.note}" if t.note else ""
         lines.append(
             f"{_KIND_LABELS[t.kind]} · {t.category_name}{marker} · "
@@ -286,14 +361,6 @@ def _render_preview(
         lines.append("")
         lines.append(warning)
     return "\n".join(lines)
-
-
-def _render_warning(check: SpendCheck, currency: str) -> str:
-    return (
-        f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {currency}. "
-        f"После операции будет {check.today_after:.2f}, "
-        f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
-    )
 
 
 def _get_or_create_category(

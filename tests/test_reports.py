@@ -116,11 +116,12 @@ def test_aggregate_by_category_filters_by_kind(conn, chat):
     assert rows == [("Еда", "expense", 200.0)]
 
 
-def _budget(income=0, saving=0, expense=0):
+def _budget(income=0, saving=0, expense=0, lump=0):
     return MonthBudget(
         period_start_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
         period_end_utc=datetime(2026, 7, 1, tzinfo=timezone.utc),
         income_total=income, saving_total=saving, expense_total=expense,
+        lump_total=lump,
     )
 
 
@@ -162,6 +163,51 @@ def test_budget_remaining_per_day_after_period_is_zero():
     b = _budget(income=22000, saving=7000, expense=5000)
     ref = datetime(2026, 7, 5, tzinfo=timezone.utc)
     assert b.remaining_per_day(ref=ref) == 0.0
+
+
+def test_budget_available_for_daily_subtracts_lump():
+    b = _budget(income=22000, saving=7000, lump=3000)
+    assert b.available_for_daily == 12000.0
+
+
+def test_budget_current_target_uses_available_for_daily_and_days_remaining():
+    b = _budget(income=15000, lump=3000)
+    ref = datetime(2026, 6, 21, 12, 0, tzinfo=timezone.utc)  # 10 days remaining
+    assert b.days_remaining(ref=ref) == 10
+    assert b.current_target(ref=ref) == pytest.approx(1200.0)
+
+
+def test_budget_current_target_zero_when_period_done():
+    b = _budget(income=15000)
+    ref = datetime(2026, 7, 5, tzinfo=timezone.utc)
+    assert b.current_target(ref=ref) == 0.0
+
+
+def test_build_cycle_budget_pulls_lump_total_from_db(conn, chat, monkeypatch):
+    from wallet.domain import budget as budget_mod
+    food, _, salary, _ = _make_categories(conn, chat)
+    clothing = category_repo.create(conn, chat, "Одежда", "expense")
+    monkeypatch.setattr(
+        budget_mod, "cycle_bounds_utc",
+        lambda tz, pay_day: (
+            datetime(2026, 6, 1, tzinfo=timezone.utc),
+            datetime(2026, 7, 1, tzinfo=timezone.utc),
+        ),
+    )
+    when = datetime(2026, 6, 10, tzinfo=timezone.utc)
+    transaction_repo.create(conn, chat_id=chat, category_id=salary.id,
+                            amount=15000, kind="income", source="manual", occurred_at=when)
+    transaction_repo.create(conn, chat_id=chat, category_id=food.id,
+                            amount=400, kind="expense", source="manual", occurred_at=when)
+    transaction_repo.create(conn, chat_id=chat, category_id=clothing.id,
+                            amount=3000, kind="expense", source="manual", occurred_at=when,
+                            is_lump_sum=True)
+
+    b = build_cycle_budget(conn, chat, "Europe/Kyiv", None)
+    assert b.income_total == 15000.0
+    assert b.expense_total == 3400.0
+    assert b.lump_total == 3000.0
+    assert b.available_for_daily == 12000.0
 
 
 def test_build_cycle_budget_reads_from_db(conn, chat, monkeypatch):

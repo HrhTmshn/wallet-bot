@@ -60,3 +60,4 @@ class Transaction:
     ai_confidence: float | None
     added_by_tg_user_id: int | None
     created_at: datetime
+    is_lump_sum: bool = False

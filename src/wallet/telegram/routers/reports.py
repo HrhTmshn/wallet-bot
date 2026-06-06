@@ -216,17 +216,19 @@ def _render_today_block(pos: TodayPosition, currency: str) -> str:
 
 def _render_budget_block(budget, currency: str) -> str:
     days_left = budget.days_remaining()
+    daily_spent = budget.expense_total - budget.lump_total
     lines = [
         f"Доступно: {budget.available:.2f} {currency} "
         f"(доход {budget.income_total:.2f} − накопления {budget.saving_total:.2f})",
-        f"Потрачено: {budget.expense_total:.2f} {currency}",
-        f"Остаток: {budget.remaining:.2f} {currency}",
-        "",
-        f"Target/день (план): {budget.target_day():.2f} {currency}",
     ]
+    if budget.lump_total > 0:
+        lines.append(f"Крупные в цикле: {budget.lump_total:.2f} {currency}")
+        lines.append(f"К распределению: {budget.available_for_daily:.2f} {currency}")
+    lines.append(f"Потрачено (ежедневные): {daily_spent:.2f} {currency}")
+    lines.append(f"Остаток: {budget.available_for_daily - daily_spent:.2f} {currency}")
+    lines.append("")
     if days_left > 0:
-        lines.append(
-            f"Можно тратить/день (факт): {budget.remaining_per_day():.2f} {currency} "
-            f"× {days_left} дн."
-        )
+        lines.append(f"Target/день: {budget.current_target():.2f} {currency} × {days_left} дн.")
+    else:
+        lines.append("Цикл завершён.")
     return "\n".join(lines)

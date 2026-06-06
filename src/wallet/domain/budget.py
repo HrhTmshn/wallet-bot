@@ -16,10 +16,15 @@ class MonthBudget:
     income_total: float
     saving_total: float
     expense_total: float
+    lump_total: float = 0.0
 
     @property
     def available(self) -> float:
         return self.income_total - self.saving_total
+
+    @property
+    def available_for_daily(self) -> float:
+        return self.available - self.lump_total
 
     @property
     def remaining(self) -> float:
@@ -44,6 +49,12 @@ class MonthBudget:
             return 0.0
         return max(0.0, self.remaining) / days_left
 
+    def current_target(self, ref: datetime | None = None) -> float:
+        days_left = self.days_remaining(ref)
+        if days_left == 0:
+            return 0.0
+        return max(0.0, self.available_for_daily) / days_left
+
 
 def build_cycle_budget(
     conn: sqlite3.Connection,
@@ -53,12 +64,14 @@ def build_cycle_budget(
 ) -> MonthBudget:
     start_utc, end_utc = cycle_bounds_utc(tz_name, pay_day)
     totals = transaction_repo.sum_by_kind(conn, chat_id, start_utc, end_utc)
+    lump_total = transaction_repo.sum_lump_in_period(conn, chat_id, start_utc, end_utc)
     return MonthBudget(
         period_start_utc=start_utc,
         period_end_utc=end_utc,
         income_total=totals.get("income", 0.0),
         saving_total=totals.get("saving", 0.0),
         expense_total=totals.get("expense", 0.0),
+        lump_total=lump_total,
     )
 
 
@@ -84,11 +97,13 @@ def today_position(
     chat_id: int,
     tz_name: str,
     pay_day: int | None,
+    ref: datetime | None = None,
 ) -> TodayPosition:
     today_start, today_end = today_bounds_utc(tz_name)
-    today_totals = transaction_repo.sum_by_kind(conn, chat_id, today_start, today_end)
-    today_spent = today_totals.get("expense", 0.0)
-    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).target_day()
+    today_spent = transaction_repo.sum_today_non_lump(
+        conn, chat_id, today_start, today_end
+    )
+    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).current_target(ref)
     return TodayPosition(
         today_spent=today_spent,
         target_day=target,
@@ -104,14 +119,15 @@ def check_today_spend(
     pay_day: int | None,
     *,
     new_amount: float,
+    ref: datetime | None = None,
 ) -> SpendCheck:
     today_start, today_end = today_bounds_utc(tz_name)
-    today_totals = transaction_repo.sum_by_kind(conn, chat_id, today_start, today_end)
-    today_spent = today_totals.get("expense", 0.0)
+    today_spent = transaction_repo.sum_today_non_lump(
+        conn, chat_id, today_start, today_end
+    )
     today_after = today_spent + new_amount
 
-    budget = build_cycle_budget(conn, chat_id, tz_name, pay_day)
-    target = budget.target_day()
+    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).current_target(ref)
     over = target > 0 and today_after > target
     by = max(0.0, today_after - target) if over else 0.0
     return SpendCheck(

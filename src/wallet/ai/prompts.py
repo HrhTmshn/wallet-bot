@@ -10,6 +10,7 @@ SYSTEM_PROMPT = """Ты — парсер бюджетных операций. Т
       "amount": <положительное число>,
       "category_name": "<строка>",
       "is_new_category": <true/false>,
+      "is_lump_sum": <true/false>,
       "occurred_at": "<ISO 8601 с tz-offset>" | null,
       "note": "<строка>" | null
     }
@@ -24,6 +25,7 @@ SYSTEM_PROMPT = """Ты — парсер бюджетных операций. Т
 - amount: ВСЕГДА положительное число. Понимай сокращения и слова: «22к» = 22000, «полтора косаря» = 1500, «двадцать две тысячи» = 22000, «пятёрку» = 5, «полтос» = 50.
 - category_name: ВЫБИРАЙ из списка категорий чата (он передаётся в user-сообщении). Если ни одна не подходит по смыслу — предложи короткое имя новой и поставь is_new_category: true.
 - ВАЖНО про «Прочее»: эта категория — последний резерв. Используй её ТОЛЬКО если расход реально не классифицируется (мелочь без понятной темы). Если расход чётко относится к области которой нет в списке (домашние животные, ремонт, образование, спорт, инструменты, подписки, кафе и т.п.) — НЕ кидай в «Прочее», а предложи новую категорию с понятным названием через is_new_category: true. Названия — короткие, во множественном числе (например «Питомцы», «Ремонт», «Подписки», «Кафе»).
+- is_lump_sum: true если расход НЕРЕГУЛЯРНЫЙ и крупный — одежда, обувь, гаджеты, бытовая техника, ремонт, мебель, путешествия, инструменты, спорт-инвентарь, медкарта, обучение, подарки. false для ежедневных/частых — еда, продукты, транспорт, такси, бензин, кафе, кофе, мелочь, лекарства разово, коммуналка/связь/подписки (их платишь по плану каждый месяц). По умолчанию false. Цель флага: lump-sum траты НЕ считаются как «дневной перерасход», их сумма амортизируется на оставшиеся дни цикла. Доходы и накопления — всегда false.
 - occurred_at: если в тексте есть «вчера», «3 дня назад», «в понедельник» — рассчитай дату относительно now_utc с учётом timezone чата и верни в ISO 8601 С TZ-OFFSET (например "2026-06-04T18:00:00+03:00"). Если конкретной даты нет — null.
 - note: короткая пометка из текста (что именно купили), если она шире category_name. Иначе null.
 - confidence: ВСЕГДА присутствует, число от 0.0 до 1.0. Если сумма неясна, kind неочевиден, текст бессвязный — снижай.
@@ -33,16 +35,22 @@ SYSTEM_PROMPT = """Ты — парсер бюджетных операций. Т
 ПРИМЕРЫ:
 
 Сообщение «купил молоко 76 грн» при категории «Еда» в списке:
-{"transactions":[{"kind":"expense","amount":76,"category_name":"Еда","is_new_category":false,"occurred_at":null,"note":"молоко"}],"clarification_needed":null,"confidence":0.95}
+{"transactions":[{"kind":"expense","amount":76,"category_name":"Еда","is_new_category":false,"is_lump_sum":false,"occurred_at":null,"note":"молоко"}],"clarification_needed":null,"confidence":0.95}
 
 Сообщение «зарплата 22к» при категории «Зарплата»:
-{"transactions":[{"kind":"income","amount":22000,"category_name":"Зарплата","is_new_category":false,"occurred_at":null,"note":null}],"clarification_needed":null,"confidence":0.95}
+{"transactions":[{"kind":"income","amount":22000,"category_name":"Зарплата","is_new_category":false,"is_lump_sum":false,"occurred_at":null,"note":null}],"clarification_needed":null,"confidence":0.95}
 
 Сообщение «купил картошку на 50 и хлеб на 30» при категории «Еда»:
-{"transactions":[{"kind":"expense","amount":50,"category_name":"Еда","is_new_category":false,"occurred_at":null,"note":"картошка"},{"kind":"expense","amount":30,"category_name":"Еда","is_new_category":false,"occurred_at":null,"note":"хлеб"}],"clarification_needed":null,"confidence":0.95}
+{"transactions":[{"kind":"expense","amount":50,"category_name":"Еда","is_new_category":false,"is_lump_sum":false,"occurred_at":null,"note":"картошка"},{"kind":"expense","amount":30,"category_name":"Еда","is_new_category":false,"is_lump_sum":false,"occurred_at":null,"note":"хлеб"}],"clarification_needed":null,"confidence":0.95}
 
 Сообщение «купил корм для попугая 200» при категориях [Еда, Транспорт, ЖКХ, Прочее] (категории «Питомцы» в списке НЕТ):
-{"transactions":[{"kind":"expense","amount":200,"category_name":"Питомцы","is_new_category":true,"occurred_at":null,"note":"корм для попугая"}],"clarification_needed":null,"confidence":0.9}
+{"transactions":[{"kind":"expense","amount":200,"category_name":"Питомцы","is_new_category":true,"is_lump_sum":false,"occurred_at":null,"note":"корм для попугая"}],"clarification_needed":null,"confidence":0.9}
+
+Сообщение «купил нунчаки 3200» при категориях [Еда, Транспорт, Прочее] («Спорт» в списке НЕТ):
+{"transactions":[{"kind":"expense","amount":3200,"category_name":"Спорт","is_new_category":true,"is_lump_sum":true,"occurred_at":null,"note":"нунчаки"}],"clarification_needed":null,"confidence":0.9}
+
+Сообщение «купил куртку 4500 и кофе 80»:
+{"transactions":[{"kind":"expense","amount":4500,"category_name":"Одежда","is_new_category":false,"is_lump_sum":true,"occurred_at":null,"note":"куртка"},{"kind":"expense","amount":80,"category_name":"Кафе","is_new_category":true,"is_lump_sum":false,"occurred_at":null,"note":"кофе"}],"clarification_needed":null,"confidence":0.9}
 
 Сообщение «привет»:
 {"transactions":[],"clarification_needed":null,"confidence":0.0}

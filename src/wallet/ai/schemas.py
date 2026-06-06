@@ -23,6 +23,7 @@ class ParsedTransaction(BaseModel):
     amount: float
     category_name: str
     is_new_category: bool = False
+    is_lump_sum: bool = False
     occurred_at: datetime | None = None
     note: str | None = None
 
