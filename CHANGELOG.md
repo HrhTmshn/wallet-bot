@@ -1,5 +1,28 @@
 # Changelog
 
+## [v_0.8.0] - 2026-06-07
+### Added
+- `wallet/infra/single_instance.py` — Windows named-mutex acquire. If another `wallet.exe` is already running, subsequent launches exit silently (the tray icon of the running instance is the only visible indicator). Uses `ctypes.WinDLL("kernel32", use_last_error=True)` and `GetLastError() == ERROR_ALREADY_EXISTS` to detect collisions.
+- Informative russian `/start` welcome covering free-text/voice input, main commands and a pointer to `/help`. `/help` lists every command grouped (Ввод / Отчёты / Настройки / Разовые-vs-ежедневные).
+- Admin extension: in the admin's private chat `/start` and `/help` append a `— Команды админа —` section with `/chats`, `/block`, `/unblock`, `/forget`.
+- `/forget <chat_id>` admin command. Deletes the chat row from the DB; FK cascade drops its categories and transactions. Next time the same chat sends a message it goes through full registration again (pending → admin DM → approve).
+- Decline button in the admin DM now actually means "forget" — deletes the chat row instead of marking it `blocked`. Approve / Decline / Block now have three distinct semantics.
+- `Аренда` added to `DEFAULT_CATEGORIES`. Backfill seed (in `__main__._backfill_seed_categories`) is now idempotent on every startup — existing active chats will pick up newly-added default categories on next launch (only insert if missing by name).
+- Unknown-command catcher: any `/foo` that no router consumes now answers "Не знаю такую команду. /help — список команд."
+- `chat_repo.delete_by_tg_id` helper + tests covering FK cascade (categories and transactions disappear with the chat).
+- Two new tests for the storage cascade, plus a regression-tightened fixture that turns on `PRAGMA foreign_keys = ON` so storage tests now match production behaviour.
+
+### Changed
+- Voice intake collapsed to a single message: instead of sending `🎙 Распознал: «...»` and then a preview as two messages, the recognized transcript is now prepended as the first line of the preview message.
+- Approve flow no longer sends "Access granted" — it sends the full `/start` welcome immediately, so a newly-approved user doesn't have to type `/start` themselves.
+- Initial "access restricted" reply for an unknown chat is now in Russian: "Доступ ограничен. Запрос отправлен администратору, дождись подтверждения."
+- Preview keyboard simplified: removed the duplicate `🔄 Неверно` button. Only `✅ Подтвердить` + `❌ Отмена` remain. Cancel response text now covers both meanings ("Отменено. Если я распознал неверно — попробуй переформулировать или /add вручную").
+- SYSTEM_PROMPT refined: `is_lump_sum=false` is now explicit for аренда жилья / ЖКХ / коммуналка / связь / подписки (regular monthly bills, not lump). New rule distinguishes Аренда (rent to landlord) from ЖКХ (utilities) — they're different cash flows. Two new few-shot examples for аренда and коммуналка.
+- AuthMiddleware safety net: if the admin's own private chat ends up with status ≠ active (e.g. accidental self-block via `/block` or callback), the next message from the admin force-restores it to `active`. Prevents mortal lock-out.
+- Admin self-lock guards: `/block <admin_id>`, `/forget <admin_id>`, and the Decline/Block callbacks targeting the admin's chat all reject the action with a clear message.
+- PyInstaller spec extended with `collect_submodules('groq')` and `collect_submodules('google.genai')` so the new AI SDKs survive the `--onedir` freeze.
+- README updated: stack mentions `google-genai` SDK, architecture covers pay-day cycle / lump-sum / daily-warning, new `Commands` section, executable size note bumped to ~60 MB.
+
 ## [v_0.7.0] - 2026-06-06
 ### Added
 - Lump-sum expense classification — irregular large purchases (clothing, gadgets, repair, furniture, travel, instruments, gifts) no longer break the daily target. Their amount is amortized across the remaining days of the cycle: `current_target = (available − lump_total) / days_remaining`.

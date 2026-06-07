@@ -56,6 +56,14 @@ class AuthMiddleware(BaseMiddleware):
                 "admin chat bootstrapped tg_chat_id=%s, seeded %d categories",
                 tg_chat.id, inserted,
             )
+        elif is_admin_private and chat is not None and chat.status != "active":
+            logger.warning(
+                "admin chat tg_chat_id=%s had status=%s — force-restoring to active",
+                tg_chat.id, chat.status,
+            )
+            chat = chat_repo.ensure_admin_chat(
+                self.conn, tg_chat.id, _title_for(tg_chat, tg_user)
+            )
 
         if chat is None:
             chat = chat_repo.create_pending(
@@ -103,7 +111,7 @@ class AuthMiddleware(BaseMiddleware):
             return
         try:
             await event.message.answer(
-                "Access restricted. Your request has been sent to the admin."
+                "Доступ ограничен. Запрос отправлен администратору, дождись подтверждения."
             )
         except Exception:
             logger.exception("failed to send 'access restricted' reply")

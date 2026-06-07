@@ -9,6 +9,7 @@ DEFAULT_CATEGORIES: list[tuple[str, TransactionKind]] = [
     ("Подарки", "income"),
     ("Еда", "expense"),
     ("Транспорт", "expense"),
+    ("Аренда", "expense"),
     ("ЖКХ", "expense"),
     ("Здоровье", "expense"),
     ("Одежда", "expense"),

@@ -2,22 +2,26 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [('icon.ico', '.')]
 datas += collect_data_files('tzdata')
 datas += collect_data_files('certifi')
 datas += [(str(p), 'wallet/migrations') for p in Path('src/wallet/migrations').glob('*.sql')]
 
+hiddenimports = [
+    'pystray._win32',
+    'PIL.Image',
+]
+hiddenimports += collect_submodules('groq')
+hiddenimports += collect_submodules('google.genai')
+
 a = Analysis(
     ['src/wallet/__main__.py'],
     pathex=['src'],
     binaries=[],
     datas=datas,
-    hiddenimports=[
-        'pystray._win32',
-        'PIL.Image',
-    ],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

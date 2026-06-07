@@ -16,9 +16,22 @@ A Python bot for tracking personal and family budgets through Telegram. Understa
 - [aiogram 3.x](https://pypi.org/project/aiogram/) — Telegram framework (async)
 - [SQLite](https://www.sqlite.org/) via stdlib `sqlite3` — single-file local database
 - [GROQ](https://groq.com/) — Whisper Large v3 for voice transcription, Llama 3.3 for text intent extraction
-- [Google AI Studio (Gemini)](https://aistudio.google.com/) — fallback for text intent, multimodal Gemini for receipts
+- [Google AI Studio (Gemini)](https://aistudio.google.com/) — `google-genai` SDK; Gemini 2.5 Flash as text-intent fallback, multimodal Gemini reserved for receipts
 - [pystray](https://pypi.org/project/pystray/) + [Pillow](https://pypi.org/project/pillow/) — system tray icon
 - [PyInstaller](https://www.pyinstaller.org/) — executable packaging
+
+## Commands
+
+In an active chat:
+- Free-form text (`bought milk 76 grn`) or voice — AI extracts the transaction(s) → preview with `✅ / 🔄 / ❌` buttons.
+- `/add` — manual flow if you'd rather pick category and amount yourself (`kind → category → amount → confirm`).
+- `/cancel` — exits any active dialog and clears state.
+- `/day`, `/week`, `/month`, `/balance` — reports. `/month` and `/balance` show the budget cycle (configurable via pay day) and a "today" block with how much is left for the day.
+- `/setpayday <N>` — set salary cutoff day (1–31). Budget cycle becomes "day after pay-day of previous month → day after pay-day of this month" instead of the calendar month. `/setpayday off` returns to calendar months. `/setpayday` alone shows the current value.
+
+In the admin's private chat:
+- `/chats` — list of all known chats with status indicators.
+- `/block <chat_id>` / `/unblock <chat_id>` — block or unblock a specific chat.
 
 ## Architecture
 
@@ -26,6 +39,9 @@ A Python bot for tracking personal and family budgets through Telegram. Understa
 - **Chat as tenant**: the primary key for every budget is `telegram_chat_id`. Private chat = one budget, group chat = a separate independent budget. The bot never tries to roll up data across chats. Authorization is per-chat, not per-user.
 - **AI behind interface**: text intent extraction, voice transcription, and receipt parsing live behind `Protocol`-based interfaces in `wallet/ai/`. Switching providers (GROQ ↔ Gemini ↔ whatever comes next) is a config change, not a refactor.
 - **Confirm before commit**: anything the bot extracts from voice or free text is shown back as a preview with inline buttons. Nothing is written to the database until the user confirms — the AI is treated as suggesting, not deciding.
+- **Budget cycle vs calendar month**: each chat can set a `pay_day` (e.g. `15` if salary lands by the 15th). All budget math then runs over the salary-to-salary cycle, not the calendar month. `pay_day = NULL` falls back to the calendar month.
+- **One-off (lump-sum) expenses**: irregular large purchases — clothing, gadgets, repair, travel, instruments — get flagged `is_lump_sum=true` by the AI (and toggled by the user with an inline `🔁` button). Lump expenses don't trip the daily-spend warning; instead their amount is amortized across the remaining days of the cycle (target/day shrinks accordingly).
+- **Daily warning**: the AI/manual preview shows `⚠ Превышение` if the new expense pushes today's non-lump total over `target/day`. `/balance` and `/day` also include a permanent "📍 Сегодня" block showing today's position against the daily plan.
 - **Rotating logs**: stdlib `logging.RotatingFileHandler` writes to `logs/wallet.log` (≤ 5 MB, up to 3 backups → capped at ~20 MB on disk). Each launch is marked with `--- session started ... ---`. When running from source, logs are also mirrored to stdout.
 
 ## Local Developing
@@ -64,9 +80,9 @@ All commands run from the project root (`wallet-bot/`).
    pyinstaller wallet.spec
    ```
 
-2. The build produces `dist/wallet/` — a folder containing `wallet.exe` (~8.5 MB) and an `_internal/` directory with bundled deps. This is the `--onedir` distribution.
+2. The build produces `dist/wallet/` — a folder containing `wallet.exe` and an `_internal/` directory with bundled deps. Total size around 60 MB (AI SDKs are heavy). This is the `--onedir` distribution.
 
-3. To deploy on a clean machine: copy the whole `dist/wallet/` folder, drop a populated `.env` next to `wallet.exe`, then double-click the exe. The tray icon appears and the bot starts polling. The exe runs without a visible console window — all output goes to `logs/wallet.log` next to the executable.
+3. To deploy on a clean machine: copy the whole `dist/wallet/` folder, drop a populated `.env` next to `wallet.exe`, then double-click the exe. The tray icon appears and the bot starts polling. The exe runs without a visible console window — all output goes to `logs/wallet.log` next to the executable. The SQLite database (`data/wallet.db`) is created on first launch in the same folder.
 
 ## License
 

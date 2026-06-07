@@ -105,9 +105,9 @@ async def on_free_voice(
         await message.reply("Не расслышал. Попробуй ещё раз чётче или текстом.")
         return
 
-    await message.reply(f"🎙 Распознал: «{transcript}»")
     await _run_intake_pipeline(
-        message, transcript, state, conn, chat_record, extractor, source="voice"
+        message, transcript, state, conn, chat_record, extractor,
+        source="voice", intro=f"🎙 Распознал: «{transcript}»",
     )
 
 
@@ -218,26 +218,16 @@ async def on_confirm_ok(
     await callback.answer("Записано")
 
 
-@router.callback_query(ConfirmExtracted.waiting, F.data == "txc:retry")
-async def on_confirm_retry(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
-    if callback.message is not None:
-        try:
-            await callback.message.edit_text(
-                "Попробуй переформулировать или используй /add вручную.",
-                reply_markup=None,
-            )
-        except Exception:
-            pass
-    await callback.answer()
-
-
 @router.callback_query(ConfirmExtracted.waiting, F.data == "txc:no")
 async def on_confirm_no(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     if callback.message is not None:
         try:
-            await callback.message.edit_text("Отменено.", reply_markup=None)
+            await callback.message.edit_text(
+                "Отменено. Если я распознал неверно — попробуй переформулировать "
+                "или /add вручную.",
+                reply_markup=None,
+            )
         except Exception:
             pass
     await callback.answer("Отменено")
@@ -251,6 +241,7 @@ async def _run_intake_pipeline(
     chat_record: Chat,
     extractor: IntentExtractor,
     source: TransactionSource,
+    intro: str | None = None,
 ) -> None:
     cats = category_repo.list_for_chat(conn, chat_record.id)
     ctx = ChatContext(
@@ -285,6 +276,8 @@ async def _run_intake_pipeline(
 
     warning = _compute_warning(valid, conn, chat_record)
     preview = _render_preview(valid, chat_record.currency, result.confidence, warning)
+    if intro:
+        preview = f"{intro}\n\n{preview}"
     kb = _build_confirm_keyboard(valid)
     await message.reply(preview, reply_markup=kb)
 
@@ -312,7 +305,6 @@ def _compute_warning(
 def _build_confirm_keyboard(items: list[ParsedTransaction]) -> InlineKeyboardMarkup:
     rows = [[
         InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
-        InlineKeyboardButton(text="🔄 Неверно", callback_data="txc:retry"),
         InlineKeyboardButton(text="❌ Отмена", callback_data="txc:no"),
     ]]
     # Per-expense lump toggle (works for any count — one button per expense row)

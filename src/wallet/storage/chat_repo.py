@@ -98,6 +98,14 @@ def set_pay_day(
     return _row_to_chat(row) if row else None
 
 
+def delete_by_tg_id(conn: sqlite3.Connection, telegram_chat_id: int) -> bool:
+    with conn:
+        cur = conn.execute(
+            "DELETE FROM chats WHERE telegram_chat_id = ?", (telegram_chat_id,)
+        )
+    return cur.rowcount > 0
+
+
 def _row_to_chat(row: sqlite3.Row) -> Chat:
     return Chat(
         id=row["id"],

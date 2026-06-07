@@ -12,6 +12,7 @@ from wallet.storage.db import migrations_dir, run_migrations
 def conn() -> sqlite3.Connection:
     c = sqlite3.connect(":memory:")
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys = ON")
     run_migrations(c, migrations_dir())
     yield c
     c.close()
@@ -45,6 +46,28 @@ def test_user_upsert_updates_existing_keeps_first_seen(conn: sqlite3.Connection)
     assert u2.username == "alice_renamed"
     assert u2.last_name == "Smith"
     assert u2.first_seen_at == u1.first_seen_at
+
+
+def test_delete_by_tg_id_cascades(conn: sqlite3.Connection) -> None:
+    ch = chat_repo.create_pending(conn, 9001, "private", "Test")
+    chat_repo.set_status(conn, 9001, "active")
+    cat = category_repo.create(conn, ch.id, "Еда", "expense")
+    transaction_repo.create(
+        conn, chat_id=ch.id, category_id=cat.id, amount=100,
+        kind="expense", source="manual",
+    )
+    deleted = chat_repo.delete_by_tg_id(conn, 9001)
+    assert deleted is True
+    assert chat_repo.get_by_tg_id(conn, 9001) is None
+    assert category_repo.list_for_chat(conn, ch.id, include_archived=True) == []
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM transactions WHERE chat_id = ?", (ch.id,)
+    ).fetchone()
+    assert rows[0] == 0
+
+
+def test_delete_by_tg_id_missing_returns_false(conn: sqlite3.Connection) -> None:
+    assert chat_repo.delete_by_tg_id(conn, 99999) is False
 
 
 def test_chat_create_pending(conn: sqlite3.Connection) -> None:
@@ -163,6 +186,7 @@ def test_seed_idempotent(conn: sqlite3.Connection, chat_id: int) -> None:
 
 def test_transaction_create_and_get(conn: sqlite3.Connection, chat_id: int) -> None:
     cat = category_repo.create(conn, chat_id, "Еда", "expense")
+    user_repo.upsert(conn, 999, "tester", "Test", None)
     tx = transaction_repo.create(
         conn,
         chat_id=chat_id,

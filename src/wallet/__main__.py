@@ -5,9 +5,10 @@ from wallet.ai.groq_provider import GroqIntentExtractor
 from wallet.ai.router import FallbackIntentExtractor
 from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
+from wallet.infra import single_instance
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
-from wallet.storage import category_repo, chat_repo, seed
+from wallet.storage import chat_repo, seed
 from wallet.storage.db import connect, run_migrations
 from wallet.telegram.bot import WalletBot
 from wallet.tray import Tray
@@ -16,6 +17,9 @@ from wallet.tray import Tray
 def main() -> int:
     paths = resolve_paths()
     paths.ensure()
+
+    if not single_instance.acquire("WalletBotSingleInstance"):
+        return 1
 
     setup_logging(paths.logs_dir, console=not paths.is_frozen)
     logger = get_logger()
@@ -61,8 +65,8 @@ def main() -> int:
 def _backfill_seed_categories(conn) -> None:
     logger = get_logger()
     for chat in chat_repo.list_by_status(conn, "active"):
-        if not category_repo.list_for_chat(conn, chat.id, include_archived=True):
-            inserted = seed.seed_categories_for_chat(conn, chat.id)
+        inserted = seed.seed_categories_for_chat(conn, chat.id)
+        if inserted:
             logger.info(
                 "backfilled %d categories for active chat tg_chat_id=%s",
                 inserted, chat.telegram_chat_id,

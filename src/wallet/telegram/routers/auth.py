@@ -5,17 +5,11 @@ from aiogram.types import CallbackQuery
 
 from wallet.infra.log import get_logger
 from wallet.storage import chat_repo, seed
+from wallet.telegram.routers.common import START_TEXT
 
 logger = get_logger("router.auth")
 
 router = Router(name="auth")
-
-_ACTION_TO_STATUS = {
-    "approve": "active",
-    "decline": "blocked",
-    "block": "blocked",
-}
-
 
 @router.callback_query(F.data.startswith("auth:"))
 async def on_auth_action(
@@ -34,33 +28,41 @@ async def on_auth_action(
         await callback.answer("Invalid chat id", show_alert=True)
         return
 
-    new_status = _ACTION_TO_STATUS.get(action)
-    if new_status is None:
-        await callback.answer(f"Unknown action: {action}", show_alert=True)
-        return
-
-    chat = chat_repo.set_status(conn, target_chat_id, new_status)  # type: ignore[arg-type]
-    if chat is None:
-        await callback.answer(f"Chat {target_chat_id} not found", show_alert=True)
+    admin_id = callback.from_user.id if callback.from_user else None
+    if action in ("decline", "block") and target_chat_id == admin_id:
+        await callback.answer("Нельзя заблокировать или забыть свой админ-чат.", show_alert=True)
         return
 
     if action == "approve":
+        chat = chat_repo.set_status(conn, target_chat_id, "active")
+        if chat is None:
+            await callback.answer(f"Chat {target_chat_id} not found", show_alert=True)
+            return
         inserted = seed.seed_categories_for_chat(conn, chat.id)
         if inserted:
             logger.info("seeded %d default categories for chat_id=%s", inserted, target_chat_id)
         try:
-            await bot.send_message(
-                target_chat_id, "Access granted. You can use the bot now."
-            )
+            await bot.send_message(target_chat_id, START_TEXT)
         except Exception:
             logger.exception("failed to notify approved chat %s", target_chat_id)
+        suffix = "✅ approved"
+    elif action == "decline":
+        deleted = chat_repo.delete_by_tg_id(conn, target_chat_id)
+        if not deleted:
+            await callback.answer(f"Chat {target_chat_id} not found", show_alert=True)
+            return
+        suffix = "🚫 declined (forgotten)"
+    elif action == "block":
+        chat = chat_repo.set_status(conn, target_chat_id, "blocked")
+        if chat is None:
+            await callback.answer(f"Chat {target_chat_id} not found", show_alert=True)
+            return
+        suffix = "⛔ blocked"
+    else:
+        await callback.answer(f"Unknown action: {action}", show_alert=True)
+        return
 
     if callback.message is not None:
-        suffix = {
-            "approve": "✅ approved",
-            "decline": "🚫 declined",
-            "block": "⛔ blocked",
-        }[action]
         try:
             original = callback.message.html_text or callback.message.text or ""
             await callback.message.edit_text(
@@ -72,4 +74,4 @@ async def on_auth_action(
             logger.exception("failed to edit admin DM after %s", action)
 
     await callback.answer(f"{action}: {target_chat_id}")
-    logger.info("auth action=%s target_chat_id=%s admin_id=%s", action, target_chat_id, callback.from_user.id if callback.from_user else None)
+    logger.info("auth action=%s target_chat_id=%s admin_id=%s", action, target_chat_id, admin_id)

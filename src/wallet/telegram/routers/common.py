@@ -1,4 +1,4 @@
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import Message
 
@@ -9,15 +9,68 @@ logger = get_logger("router.common")
 router = Router(name="common")
 
 
+START_TEXT = (
+    "Привет! Я Wallet — бот для семейного бюджета.\n\n"
+    "Что я умею:\n"
+    "• Понимаю свободный текст: «купил молоко 76», «зарплата 22000», «отложить 5000».\n"
+    "• Понимаю голос — надиктуй покупки, я распознаю и предложу что записать.\n"
+    "• Считаю бюджет по циклу (день / неделя / месяц).\n"
+    "• Предупреждаю если на сегодня уже перетратил дневной таргет.\n\n"
+    "Главные команды:\n"
+    "/balance — где я по бюджету\n"
+    "/day /week /month — отчёты за период\n"
+    "/add — добавить транзакцию пошагово (если не хочется писать текстом)\n"
+    "/setpayday — установить день зарплаты для бюджетного цикла\n"
+    "/help — полный список команд и пояснения"
+)
+
+
+HELP_TEXT = (
+    "📖 <b>Команды Wallet</b>\n\n"
+    "<b>— Ввод —</b>\n"
+    "Просто напиши или надиктуй: «купил хлеб 40», «зарплата 25к», "
+    "«отложить 7000 на накопления», «купил картошку 50 и хлеб 30» (можно "
+    "несколько операций в одном сообщении). Я предложу что записать, ты "
+    "подтверждаешь кнопкой ✅.\n\n"
+    "/add — пошаговый ввод вручную (kind → category → amount → confirm).\n"
+    "/cancel — отменить активный диалог.\n\n"
+    "<b>— Отчёты —</b>\n"
+    "/balance — текущий бюджетный цикл: доступно, потрачено, остаток на день.\n"
+    "/day — расходы за сегодня по категориям.\n"
+    "/week — за текущую неделю (Пн → Пн).\n"
+    "/month — полная картина за цикл: доход / расход / накопления, "
+    "плюс бюджетный блок.\n\n"
+    "<b>— Настройки чата —</b>\n"
+    "/setpayday <code>N</code> — день получения зарплаты (1–31). "
+    "Бюджетный цикл считается от него до него же в следующем месяце, "
+    "а не от 1-го числа. <code>/setpayday off</code> — вернуть к "
+    "календарному месяцу. <code>/setpayday</code> без числа — показать текущее.\n\n"
+    "<b>— Разовые vs ежедневные —</b>\n"
+    "Бот сам помечает крупные нерегулярные траты (одежда, гаджеты, "
+    "ремонт, путешествия) как «разовые». Они не считаются как «дневной "
+    "перерасход», а размазываются по оставшимся дням цикла. "
+    "Тип можно переключить кнопкой 🔁 в превью."
+)
+
+
 @router.message(Command("start"))
-async def _start(message: Message) -> None:
-    await message.answer("Wallet Bot online. Currently in echo mode.")
+async def cmd_start(message: Message) -> None:
+    await message.answer(START_TEXT)
     user_id = message.from_user.id if message.from_user else None
     logger.info("/start chat_id=%s user_id=%s", message.chat.id, user_id)
 
 
-@router.message()
-async def _echo(message: Message) -> None:
-    text = message.text or "<non-text message>"
-    await message.answer(f"echo: {text}")
-    logger.info("echo chat_id=%s text=%r", message.chat.id, text[:80])
+@router.message(Command("help"))
+async def cmd_help(message: Message) -> None:
+    await message.answer(HELP_TEXT, parse_mode="HTML")
+    user_id = message.from_user.id if message.from_user else None
+    logger.info("/help chat_id=%s user_id=%s", message.chat.id, user_id)
+
+
+@router.message(F.text & F.text.startswith("/"))
+async def unknown_command(message: Message) -> None:
+    await message.answer("Не знаю такую команду. /help — список команд.")
+    logger.info(
+        "unknown command chat_id=%s text=%r",
+        message.chat.id, (message.text or "")[:80],
+    )
