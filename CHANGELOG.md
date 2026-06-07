@@ -1,5 +1,9 @@
 # Changelog
 
+## [v_0.9.2] - 2026-06-07
+### Changed
+- `_render_today_block`: split the "📍 Сегодня: потрачено X / план Y UAH" line into two — "потрачено X" and "/ план Y UAH" on separate lines. On narrow phones the previous one-line version still wrapped in the middle of "план"; explicit line break controls where the break happens on every client.
+
 ## [v_0.9.1] - 2026-06-07
 ### Changed
 - `/balance`, `/month` cycle header: insert a newline between "цикл" and the date range so the date doesn't word-wrap in the middle on narrow phone screens (iPhone 8 and similar). Date pair stays on its own line.

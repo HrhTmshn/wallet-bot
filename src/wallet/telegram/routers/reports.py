@@ -206,15 +206,13 @@ def _render_period_overview(
 def _render_today_block(pos: TodayPosition, currency: str) -> str:
     if pos.target_day <= 0:
         return ""
-    if pos.over:
-        return (
-            f"📍 Сегодня: потрачено {pos.today_spent:.2f} / план {pos.target_day:.2f} {currency}\n"
-            f"⚠ Превышение плана на {abs(pos.remaining):.2f} {currency}"
-        )
-    return (
-        f"📍 Сегодня: потрачено {pos.today_spent:.2f} / план {pos.target_day:.2f} {currency}\n"
-        f"Осталось на сегодня: {pos.remaining:.2f} {currency}"
+    head = (
+        f"📍 Сегодня: потрачено {pos.today_spent:.2f}\n"
+        f"/ план {pos.target_day:.2f} {currency}"
     )
+    if pos.over:
+        return f"{head}\n⚠ Превышение плана на {abs(pos.remaining):.2f} {currency}"
+    return f"{head}\nОсталось на сегодня: {pos.remaining:.2f} {currency}"
 
 
 def _render_budget_block(budget, currency: str) -> str:
