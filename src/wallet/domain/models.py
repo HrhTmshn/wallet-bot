@@ -61,3 +61,15 @@ class Transaction:
     added_by_tg_user_id: int | None
     created_at: datetime
     is_lump_sum: bool = False
+
+
+@dataclass(frozen=True)
+class PendingExtraction:
+    id: int
+    chat_id: int
+    preview_msg_id: int | None
+    raw_text: str
+    transactions_json: str
+    source: TransactionSource
+    confidence: float
+    created_at: datetime

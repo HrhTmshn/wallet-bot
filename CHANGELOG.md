@@ -1,5 +1,21 @@
 # Changelog
 
+## [v_0.10.0] - 2026-06-07
+### Added
+- `migrations/005_pending_extractions.sql` — new `pending_extractions` table (`id`, `chat_id` FK CASCADE, `preview_msg_id`, `raw_text`, `transactions` JSON TEXT, `source`, `confidence`, `created_at`) with indexes on `chat_id` and `created_at`.
+- `wallet/storage/pending_repo.py` — create/get/set_preview_msg_id/update_transactions/delete/delete_older_than. Frozen `PendingExtraction` dataclass in `domain/models.py`.
+- Startup GC: `__main__` purges pending rows older than 24h after migrations run, so orphans from a previous crash or shutdown don't accumulate forever.
+- 10 new tests in `tests/test_pending_repo.py` covering CRUD, two-rows-coexist, chat-cascade-deletes-pending, GC, idempotent delete.
+
+### Changed
+- Parallel intake: `text.py` no longer uses a chat-level FSM state (`ConfirmExtracted` removed). Each free-text / voice preview now gets its own row in `pending_extractions`; callbacks carry the row id (`txc:ok:<id>` / `txc:no:<id>` / `txc:lump:<id>:<tx_idx>`). Multiple previews can be open at the same time and confirmed/cancelled in any order — important for the "voice messages one after another while walking through a market" flow.
+- Confirm-OK is race-safe: handler deletes the pending row before processing; double-click on `✅` results in a single set of transactions and a "Уже обработано" toast on the second click.
+- Previews survive bot restarts: state lives in SQLite, not aiogram MemoryStorage. After a crash + restart, the buttons under an old preview still work as long as the row is younger than 24h.
+
+### Removed
+- `ConfirmExtracted` StatesGroup from `telegram/states.py` (unused).
+- `on_input_during_confirm` handler that blocked further text/voice while a preview was waiting — no longer needed with per-message state.
+
 ## [v_0.9.2] - 2026-06-07
 ### Changed
 - `_render_today_block`: split the "📍 Сегодня: потрачено X / план Y UAH" line into two — "потрачено X" and "/ план Y UAH" on separate lines. On narrow phones the previous one-line version still wrapped in the middle of "план"; explicit line break controls where the break happens on every client.

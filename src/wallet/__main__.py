@@ -10,7 +10,7 @@ from wallet.config import load_config
 from wallet.infra import secrets, single_instance
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
-from wallet.storage import chat_repo, seed
+from wallet.storage import chat_repo, pending_repo, seed
 from wallet.storage.db import connect, run_migrations
 from wallet.telegram.bot import WalletBot
 from wallet.tray import Tray
@@ -46,6 +46,9 @@ def main() -> int:
         schema_version = run_migrations(conn)
         logger.info("db ready at %s, schema_version=%s", db_path, schema_version)
         _backfill_seed_categories(conn)
+        purged = pending_repo.delete_older_than(conn, hours=24)
+        if purged:
+            logger.info("purged %d stale pending extractions", purged)
 
         extractor = FallbackIntentExtractor(
             primary=GroqIntentExtractor(api_key=cfg.groq_api_key),

@@ -1,9 +1,9 @@
+import json
 import sqlite3
 from io import BytesIO
 
 from aiogram import Bot, F, Router
 from aiogram.filters import StateFilter
-from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -19,12 +19,11 @@ from wallet.ai.interfaces import (
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
-from wallet.domain.budget import SpendCheck, check_today_spend
 from wallet.domain.models import Chat, TransactionSource
+from wallet.domain.budget import check_today_spend
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
-from wallet.storage import category_repo, transaction_repo
-from wallet.telegram.states import ConfirmExtracted
+from wallet.storage import category_repo, pending_repo, transaction_repo
 
 logger = get_logger("router.text")
 
@@ -43,7 +42,6 @@ MAX_VOICE_SECONDS = 120
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/"))
 async def on_free_text(
     message: Message,
-    state: FSMContext,
     conn: sqlite3.Connection,
     chat_record: Chat,
     extractor: IntentExtractor,
@@ -57,14 +55,13 @@ async def on_free_text(
         )
         return
     await _run_intake_pipeline(
-        message, text, state, conn, chat_record, extractor, source="text"
+        message, text, conn, chat_record, extractor, source="text"
     )
 
 
 @router.message(StateFilter(None), F.voice)
 async def on_free_voice(
     message: Message,
-    state: FSMContext,
     conn: sqlite3.Connection,
     chat_record: Chat,
     extractor: IntentExtractor,
@@ -106,46 +103,49 @@ async def on_free_voice(
         return
 
     await _run_intake_pipeline(
-        message, transcript, state, conn, chat_record, extractor,
+        message, transcript, conn, chat_record, extractor,
         source="voice", intro=f"🎙 Распознал: «{transcript}»",
     )
 
 
-@router.message(ConfirmExtracted.waiting, F.text & ~F.text.startswith("/"))
-@router.message(ConfirmExtracted.waiting, F.voice)
-async def on_input_during_confirm(message: Message) -> None:
-    await message.reply(
-        "Сначала подтверди или отмени предыдущий ввод кнопками выше (или /cancel)."
-    )
-
-
-@router.callback_query(ConfirmExtracted.waiting, F.data.startswith("txc:lump:"))
+@router.callback_query(F.data.startswith("txc:lump:"))
 async def on_toggle_lump(
     callback: CallbackQuery,
-    state: FSMContext,
     conn: sqlite3.Connection,
     chat_record: Chat,
 ) -> None:
     try:
-        idx = int((callback.data or "").split(":", 2)[2])
-    except ValueError:
-        await callback.answer("bad index", show_alert=True)
+        _, _, pid_str, idx_str = (callback.data or "").split(":", 3)
+        pid = int(pid_str)
+        idx = int(idx_str)
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
         return
-    data = await state.get_data()
-    tx_dicts = list(data.get("transactions") or [])
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        logger.exception("corrupt pending row id=%s", pid)
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+
     if not (0 <= idx < len(tx_dicts)):
         await callback.answer("out of range", show_alert=True)
         return
 
     current = bool(tx_dicts[idx].get("is_lump_sum", False))
     tx_dicts[idx]["is_lump_sum"] = not current
-    await state.update_data(transactions=tx_dicts)
+    pending_repo.update_transactions(conn, pid, json.dumps(tx_dicts))
 
     items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
-    confidence = float(data.get("confidence", 1.0))
     warning = _compute_warning(items, conn, chat_record)
-    preview = _render_preview(items, chat_record.currency, confidence, warning)
-    kb = _build_confirm_keyboard(items)
+    preview = _render_preview(items, chat_record.currency, pending.confidence, warning)
+    kb = _build_confirm_keyboard(items, pid)
     if callback.message is not None:
         try:
             await callback.message.edit_text(preview, reply_markup=kb)
@@ -154,25 +154,41 @@ async def on_toggle_lump(
     await callback.answer("Тип переключён")
 
 
-@router.callback_query(ConfirmExtracted.waiting, F.data == "txc:ok")
+@router.callback_query(F.data.startswith("txc:ok:"))
 async def on_confirm_ok(
     callback: CallbackQuery,
-    state: FSMContext,
     conn: sqlite3.Connection,
     chat_record: Chat,
 ) -> None:
-    data = await state.get_data()
-    tx_dicts = data.get("transactions") or []
-    raw_text = data.get("raw_text") or ""
-    source: TransactionSource = data.get("source") or "text"
-    added_by = callback.from_user.id if callback.from_user else None
+    try:
+        pid = int((callback.data or "").split(":", 2)[2])
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
 
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    if not pending_repo.delete(conn, pid):
+        await callback.answer("Уже обработано")
+        return
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        logger.exception("corrupt pending row id=%s", pid)
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+
+    added_by = callback.from_user.id if callback.from_user else None
     saved: list[tuple[str, float, str, bool, str | None]] = []
     for raw_tx in tx_dicts:
         try:
             t = ParsedTransaction.model_validate(raw_tx)
         except Exception:
-            logger.exception("invalid transaction dict in state: %r", raw_tx)
+            logger.exception("invalid transaction dict in pending: %r", raw_tx)
             continue
 
         cat = _get_or_create_category(conn, chat_record.id, t)
@@ -185,9 +201,9 @@ async def on_confirm_ok(
             category_id=cat.id,
             amount=t.amount,
             kind=t.kind,
-            source=source,
+            source=pending.source,
             occurred_at=t.occurred_at,
-            raw_input=raw_text,
+            raw_input=pending.raw_text,
             added_by_tg_user_id=added_by,
             is_lump_sum=t.is_lump_sum,
         )
@@ -195,10 +211,10 @@ async def on_confirm_ok(
         logger.info(
             "ai-tx created id=%s chat_db_id=%s kind=%s amount=%s category=%s "
             "source=%s lump=%s",
-            tx.id, chat_record.id, tx.kind, tx.amount, cat.name, source, t.is_lump_sum,
+            tx.id, chat_record.id, tx.kind, tx.amount, cat.name,
+            pending.source, t.is_lump_sum,
         )
 
-    await state.clear()
     if not saved:
         if callback.message is not None:
             await callback.message.edit_text("Ничего не сохранено.", reply_markup=None)
@@ -218,9 +234,22 @@ async def on_confirm_ok(
     await callback.answer("Записано")
 
 
-@router.callback_query(ConfirmExtracted.waiting, F.data == "txc:no")
-async def on_confirm_no(callback: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
+@router.callback_query(F.data.startswith("txc:no:"))
+async def on_confirm_no(
+    callback: CallbackQuery,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        pid = int((callback.data or "").split(":", 2)[2])
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is not None and pending.chat_id == chat_record.id:
+        pending_repo.delete(conn, pid)
+
     if callback.message is not None:
         try:
             await callback.message.edit_text(
@@ -236,7 +265,6 @@ async def on_confirm_no(callback: CallbackQuery, state: FSMContext) -> None:
 async def _run_intake_pipeline(
     message: Message,
     text: str,
-    state: FSMContext,
     conn: sqlite3.Connection,
     chat_record: Chat,
     extractor: IntentExtractor,
@@ -266,20 +294,23 @@ async def _run_intake_pipeline(
             await message.reply(result.clarification_needed)
         return
 
-    await state.set_state(ConfirmExtracted.waiting)
-    await state.set_data({
-        "raw_text": text,
-        "transactions": [t.model_dump(mode="json") for t in valid],
-        "source": source,
-        "confidence": result.confidence,
-    })
+    tx_dicts = [t.model_dump(mode="json") for t in valid]
+    pending = pending_repo.create(
+        conn,
+        chat_id=chat_record.id,
+        raw_text=text,
+        transactions_json=json.dumps(tx_dicts),
+        source=source,
+        confidence=float(result.confidence),
+    )
 
     warning = _compute_warning(valid, conn, chat_record)
     preview = _render_preview(valid, chat_record.currency, result.confidence, warning)
     if intro:
         preview = f"{intro}\n\n{preview}"
-    kb = _build_confirm_keyboard(valid)
-    await message.reply(preview, reply_markup=kb)
+    kb = _build_confirm_keyboard(valid, pending.id)
+    sent = await message.reply(preview, reply_markup=kb)
+    pending_repo.set_preview_msg_id(conn, pending.id, sent.message_id)
 
 
 def _compute_warning(
@@ -302,12 +333,13 @@ def _compute_warning(
     )
 
 
-def _build_confirm_keyboard(items: list[ParsedTransaction]) -> InlineKeyboardMarkup:
+def _build_confirm_keyboard(
+    items: list[ParsedTransaction], pid: int
+) -> InlineKeyboardMarkup:
     rows = [[
-        InlineKeyboardButton(text="✅ Подтвердить", callback_data="txc:ok"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data="txc:no"),
+        InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"txc:ok:{pid}"),
+        InlineKeyboardButton(text="❌ Отмена", callback_data=f"txc:no:{pid}"),
     ]]
-    # Per-expense lump toggle (works for any count — one button per expense row)
     for idx, t in enumerate(items):
         if t.kind != "expense":
             continue
@@ -315,7 +347,9 @@ def _build_confirm_keyboard(items: list[ParsedTransaction]) -> InlineKeyboardMar
             label = f"🔁 «{_short(t)}» → ежедневная"
         else:
             label = f"🔁 «{_short(t)}» → разовая"
-        rows.append([InlineKeyboardButton(text=label, callback_data=f"txc:lump:{idx}")])
+        rows.append([
+            InlineKeyboardButton(text=label, callback_data=f"txc:lump:{pid}:{idx}")
+        ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

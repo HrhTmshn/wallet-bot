@@ -6,7 +6,3 @@ class AddTransaction(StatesGroup):
     waiting_category = State()
     waiting_amount = State()
     waiting_confirm = State()
-
-
-class ConfirmExtracted(StatesGroup):
-    waiting = State()
