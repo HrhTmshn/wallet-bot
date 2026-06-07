@@ -1,5 +1,10 @@
 # Changelog
 
+## [v_0.9.1] - 2026-06-07
+### Changed
+- `/balance`, `/month` cycle header: insert a newline between "цикл" and the date range so the date doesn't word-wrap in the middle on narrow phone screens (iPhone 8 and similar). Date pair stays on its own line.
+- `_render_budget_block`: split "Доступно: X UAH (доход Y − накопления Z)" into two lines so the parenthetical doesn't push the line over the mobile-screen width. Small wording tweak: "Потрачено (ежедневные)" → "Потрачено ежедневных".
+
 ## [v_0.9.0] - 2026-06-07
 ### Added
 - `wallet/infra/secrets.py` — ctypes bindings to Windows `crypt32.dll`. `encrypt(bytes)` / `decrypt(bytes)` round-trip via DPAPI scope=CurrentUser. `SecretsError` for failures. Helper `parse_env_text(str)` for `KEY=value` files (handles quoted values, comments, blank lines, equals-in-values).

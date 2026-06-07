@@ -48,7 +48,7 @@ async def cmd_week(message: Message, conn: sqlite3.Connection, chat_record: Chat
     start_local = to_local(start, chat_record.timezone)
     end_local = to_local(end, chat_record.timezone)
     header = (
-        f"📆 Неделя {start_local.strftime('%d.%m')} — "
+        f"📆 Неделя {start_local.strftime('%d.%m')} — "
         f"{end_local.strftime('%d.%m')}"
     )
     await message.answer(_render_period_expense(conn, chat_record, start, end, header=header))
@@ -146,8 +146,11 @@ def _cycle_header(chat: Chat, start_utc: datetime, end_utc: datetime, *, prefix:
         return f"{prefix} {start_local.strftime('%B %Y')}"
     start_local = to_local(start_utc, chat.timezone)
     end_local = to_local(end_utc, chat.timezone)
+    # Newline forces a clean wrap point on narrow phones; NBSP between the
+    # dates keeps "DD.MM.YYYY — DD.MM.YYYY" as one unbreakable run.
     return (
-        f"{prefix} цикл {start_local.strftime('%d.%m.%Y')} — "
+        f"{prefix} цикл\n"
+        f"{start_local.strftime('%d.%m.%Y')} — "
         f"{end_local.strftime('%d.%m.%Y')}"
     )
 
@@ -218,17 +221,19 @@ def _render_budget_block(budget, currency: str) -> str:
     days_left = budget.days_remaining()
     daily_spent = budget.expense_total - budget.lump_total
     lines = [
-        f"Доступно: {budget.available:.2f} {currency} "
-        f"(доход {budget.income_total:.2f} − накопления {budget.saving_total:.2f})",
+        f"Доступно: {budget.available:.2f} {currency}",
+        f"(доход {budget.income_total:.2f} − накопления {budget.saving_total:.2f})",
     ]
     if budget.lump_total > 0:
         lines.append(f"Крупные в цикле: {budget.lump_total:.2f} {currency}")
         lines.append(f"К распределению: {budget.available_for_daily:.2f} {currency}")
-    lines.append(f"Потрачено (ежедневные): {daily_spent:.2f} {currency}")
+    lines.append(f"Потрачено ежедневных: {daily_spent:.2f} {currency}")
     lines.append(f"Остаток: {budget.available_for_daily - daily_spent:.2f} {currency}")
     lines.append("")
     if days_left > 0:
-        lines.append(f"Target/день: {budget.current_target():.2f} {currency} × {days_left} дн.")
+        lines.append(
+            f"Target/день: {budget.current_target():.2f} {currency} × {days_left} дн."
+        )
     else:
         lines.append("Цикл завершён.")
     return "\n".join(lines)
