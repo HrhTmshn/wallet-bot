@@ -1,5 +1,17 @@
 # Changelog
 
+## [v_0.9.0] - 2026-06-07
+### Added
+- `wallet/infra/secrets.py` — ctypes bindings to Windows `crypt32.dll`. `encrypt(bytes)` / `decrypt(bytes)` round-trip via DPAPI scope=CurrentUser. `SecretsError` for failures. Helper `parse_env_text(str)` for `KEY=value` files (handles quoted values, comments, blank lines, equals-in-values).
+- `wallet.exe --encrypt-env [path]` — CLI mode. Reads plaintext `.env` (default: next to `wallet.exe`), encrypts via DPAPI, writes `.env.dpapi` next to it, shows result in a MessageBox. Skips the single-instance lock so the running bot doesn't interfere. Errors (missing file, encrypt failure) also surface via MessageBox.
+- `tools/encrypt_env.py` — equivalent standalone Python script for the dev machine where Python is installed (no need to build an exe just to re-encrypt during a token rotation).
+- `Config.load_config` now looks for `<env>.dpapi` next to the expected `.env` first. If present → decrypt → parse `KEY=value` → construct `Config(**values)`. Otherwise falls back to existing pydantic-settings plaintext path. On dev: keep plaintext `.env`. On prod: encrypt once, delete plaintext.
+- README section "Protecting `.env` on shared machines" — flow for `--encrypt-env`, what DPAPI protects against (other Windows accounts, casual file-open) and what it does NOT (anyone who can log in as the same Windows user, including admins on the box).
+- 8 new tests in `tests/test_secrets.py` covering env-text parser (quotes, comments, equals-in-values, whitespace) and DPAPI round-trip (skipped on non-Windows).
+
+### Changed
+- `.gitignore` adds `.env.dpapi` so the encrypted blob never accidentally enters git.
+
 ## [v_0.8.0] - 2026-06-07
 ### Added
 - `wallet/infra/single_instance.py` — Windows named-mutex acquire. If another `wallet.exe` is already running, subsequent launches exit silently (the tray icon of the running instance is the only visible indicator). Uses `ctypes.WinDLL("kernel32", use_last_error=True)` and `GetLastError() == ERROR_ALREADY_EXISTS` to detect collisions.

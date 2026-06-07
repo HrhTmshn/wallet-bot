@@ -30,6 +30,7 @@ logs/
 # Secrets
 .env
 .env.local
+.env.dpapi
 
 # IDE
 .vscode/

@@ -84,6 +84,24 @@ All commands run from the project root (`wallet-bot/`).
 
 3. To deploy on a clean machine: copy the whole `dist/wallet/` folder, drop a populated `.env` next to `wallet.exe`, then double-click the exe. The tray icon appears and the bot starts polling. The exe runs without a visible console window — all output goes to `logs/wallet.log` next to the executable. The SQLite database (`data/wallet.db`) is created on first launch in the same folder.
 
+## Protecting `.env` on shared machines
+
+If the machine has other user accounts and you don't want them to be able to open `.env` and read the bot token / API keys, encrypt it with Windows DPAPI:
+
+```cmd
+wallet.exe --encrypt-env
+```
+
+This reads the plaintext `.env` next to `wallet.exe`, writes `.env.dpapi` (an opaque binary blob bound to the current Windows user account + machine), and shows a confirmation dialog. After that:
+
+1. Manually delete the plaintext `.env`.
+2. Launch `wallet.exe` normally. On startup `Config.load_config` prefers `.env.dpapi` over `.env` — the bot decrypts in memory via the same DPAPI key.
+
+Caveats:
+- The blob is bound to the **Windows user + machine** that ran `--encrypt-env`. Copying `.env.dpapi` to another user / another PC won't work — bot will refuse to start with a "re-run --encrypt-env" hint. Re-run the encryption step there.
+- DPAPI protects against *other* user accounts on the same machine reading the file. It does **not** protect against an attacker who can log in as your own Windows user (any process under that user — including the bot — can decrypt). Don't treat this as a substitute for not running on an untrusted machine.
+- During development you can keep using plaintext `.env`; if `.env.dpapi` is absent, the bot falls back to the plain file.
+
 ## License
 
 See the [LICENSE](./LICENSE) file.

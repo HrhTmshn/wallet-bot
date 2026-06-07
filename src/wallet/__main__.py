@@ -1,11 +1,13 @@
+import ctypes
 import sys
+from pathlib import Path
 
 from wallet.ai.gemini_provider import GeminiIntentExtractor
 from wallet.ai.groq_provider import GroqIntentExtractor
 from wallet.ai.router import FallbackIntentExtractor
 from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
-from wallet.infra import single_instance
+from wallet.infra import secrets, single_instance
 from wallet.infra.log import get_logger, setup_logging
 from wallet.infra.paths import resolve_paths
 from wallet.storage import chat_repo, seed
@@ -15,6 +17,9 @@ from wallet.tray import Tray
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--encrypt-env":
+        return _cli_encrypt_env(sys.argv[2:])
+
     paths = resolve_paths()
     paths.ensure()
 
@@ -71,6 +76,54 @@ def _backfill_seed_categories(conn) -> None:
                 "backfilled %d categories for active chat tg_chat_id=%s",
                 inserted, chat.telegram_chat_id,
             )
+
+
+def _cli_encrypt_env(args: list[str]) -> int:
+    paths = resolve_paths()
+    if args:
+        env_path = Path(args[0]).resolve()
+    else:
+        env_path = paths.env_path
+    out_path = env_path.parent / (env_path.name + ".dpapi")
+
+    if not env_path.exists():
+        _show_message(
+            "Wallet — encrypt-env",
+            f"Файл не найден:\n{env_path}\n\n"
+            f"Положи plaintext .env рядом с wallet.exe и запусти снова.",
+            error=True,
+        )
+        return 1
+
+    try:
+        plaintext = env_path.read_bytes()
+        ciphertext = secrets.encrypt(plaintext)
+        out_path.write_bytes(ciphertext)
+    except Exception as e:
+        _show_message(
+            "Wallet — encrypt-env",
+            f"Ошибка при шифровании:\n{e}",
+            error=True,
+        )
+        return 1
+
+    _show_message(
+        "Wallet — encrypt-env",
+        f"Готово.\n\n"
+        f"Зашифрованный файл:\n{out_path}\n\n"
+        f"Теперь удали plaintext {env_path.name} и запусти wallet.exe как обычно.\n\n"
+        f"ВАЖНО: blob привязан к текущему Windows-пользователю и этой машине. "
+        f"Если переименуешь аккаунт, сменишь машину или скопируешь файл другому юзеру — "
+        f"бот не расшифрует и попросит сделать --encrypt-env заново.",
+    )
+    return 0
+
+
+def _show_message(title: str, text: str, *, error: bool = False) -> None:
+    MB_ICONWARNING = 0x30
+    MB_ICONINFO = 0x40
+    flags = MB_ICONWARNING if error else MB_ICONINFO
+    ctypes.windll.user32.MessageBoxW(None, text, title, flags)
 
 
 if __name__ == "__main__":
