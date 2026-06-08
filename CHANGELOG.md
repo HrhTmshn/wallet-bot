@@ -1,5 +1,24 @@
 # Changelog
 
+## [v_0.12.0] - 2026-06-08
+### Added
+- `migrations/007_transactions_note.sql` — adds nullable `note TEXT` column to `transactions`. The AI-extracted short item name (e.g. "молоко", "стики") was being shown in the preview and the persisted confirm message but was lost on confirm; it is now stored per row so the bot can learn from history.
+- `transaction_repo.top_note_category_mappings(conn, chat_id, limit=30)` — returns the top-N most-frequently-used `(note → category)` pairs for a chat. Case-insensitive grouping on note. Ties broken by frequency; the dominant category per note wins (e.g. if "стики" went to Сигареты 3× and to Прочее 1×, the mapping is `стики → Сигареты`).
+- `ChatContext.learned_mappings: list[tuple[str, str]]` — passed to the AI on every extraction call.
+- `SYSTEM_PROMPT` rule about "История соответствий чата": when the user-message contains the mappings block, the AI must prefer the listed category for matching or near-matching items (synonyms, declensions, case) over its own guesses.
+- `build_user_prompt` renders the mappings block right after the categories block (only when non-empty), as `- "note" → category` lines.
+- 11 new tests in `test_learned_mappings.py` covering the repo query, case-insensitive grouping, dominant-category resolution, null/empty note skipping, limit, per-chat isolation, note round-trip, and prompt rendering with/without mappings.
+
+### Changed
+- `transaction_repo.create(..., note=None)` — accepts a new optional `note` parameter. AI-confirm path in `text.py` passes `t.note` from the parsed transaction; manual `/add` flow does not set note (it is item-less by design).
+- `Transaction` dataclass gains a `note: str | None = None` field.
+- `_row_to_transaction` reads the `note` column when present (backward-compatible with old rows where it stays `None`).
+
+### Notes
+- Memory only helps for items previously confirmed in the chat. A first-ever item (e.g. "хитсы" before its first correction) still gets the AI's initial guess; after one user correction via 📂 picker, subsequent occurrences are auto-classified. This is by design — the feature learns from corrections, it does not predict unseen items.
+- Migration 007 is additive (`ALTER TABLE ADD COLUMN`) and safe on the prod DB. Old transactions get `note = NULL` — no backfill from `raw_input` (the AI's note is not recoverable from the original message text reliably).
+- Full benefit visible after ~a week of normal family use as common items accumulate confirmed mappings.
+
 ## [v_0.11.0] - 2026-06-08
 ### Added
 - `migrations/006_pending_awaiting_new_cat.sql` — adds nullable `awaiting_new_cat_for_idx INTEGER` column to `pending_extractions` to track which preview item is currently waiting for a user-typed new category name.

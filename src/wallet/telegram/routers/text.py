@@ -372,6 +372,7 @@ async def on_confirm_ok(
             raw_input=pending.raw_text,
             added_by_tg_user_id=added_by,
             is_lump_sum=t.is_lump_sum,
+            note=t.note,
         )
         saved.append((t.kind, t.amount, cat.name, t.is_lump_sum, t.note))
         logger.info(
@@ -517,11 +518,13 @@ async def _run_intake_pipeline(
     intro: str | None = None,
 ) -> None:
     cats = category_repo.list_for_chat(conn, chat_record.id)
+    learned = transaction_repo.top_note_category_mappings(conn, chat_record.id)
     ctx = ChatContext(
         now_utc=now_utc(),
         timezone=chat_record.timezone,
         currency=chat_record.currency,
         categories=[CategoryHint(name=c.name, kind=c.kind) for c in cats],
+        learned_mappings=learned,
     )
     try:
         result = await extractor.extract(text, ctx)

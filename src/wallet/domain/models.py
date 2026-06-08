@@ -61,6 +61,7 @@ class Transaction:
     added_by_tg_user_id: int | None
     created_at: datetime
     is_lump_sum: bool = False
+    note: str | None = None
 
 
 @dataclass(frozen=True)

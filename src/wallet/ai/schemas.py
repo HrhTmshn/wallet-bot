@@ -16,6 +16,7 @@ class ChatContext(BaseModel):
     timezone: str
     currency: str
     categories: list[CategoryHint]
+    learned_mappings: list[tuple[str, str]] = []
 
 
 class ParsedTransaction(BaseModel):

@@ -18,6 +18,7 @@ def create(
     ai_confidence: float | None = None,
     added_by_tg_user_id: int | None = None,
     is_lump_sum: bool = False,
+    note: str | None = None,
 ) -> Transaction:
     when = (occurred_at or now_utc()).isoformat(timespec="seconds")
     created = now_utc().isoformat(timespec="seconds")
@@ -25,12 +26,13 @@ def create(
         cur = conn.execute(
             """INSERT INTO transactions
                (chat_id, category_id, amount, kind, occurred_at, source,
-                raw_input, ai_confidence, added_by_tg_user_id, created_at, is_lump_sum)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                raw_input, ai_confidence, added_by_tg_user_id, created_at,
+                is_lump_sum, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 chat_id, category_id, amount, kind, when, source,
                 raw_input, ai_confidence, added_by_tg_user_id, created,
-                1 if is_lump_sum else 0,
+                1 if is_lump_sum else 0, note,
             ),
         )
     tx = get_by_id(conn, cur.lastrowid)
@@ -133,6 +135,31 @@ def sum_lump_in_period(
     return float(row["total"])
 
 
+def top_note_category_mappings(
+    conn: sqlite3.Connection, chat_id: int, *, limit: int = 30
+) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        """SELECT LOWER(t.note) AS note_key, c.name AS category, COUNT(*) AS cnt
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           WHERE t.chat_id = ?
+             AND t.note IS NOT NULL
+             AND TRIM(t.note) != ''
+           GROUP BY LOWER(t.note), c.name
+           ORDER BY cnt DESC""",
+        (chat_id,),
+    ).fetchall()
+
+    best: dict[str, tuple[str, int]] = {}
+    for r in rows:
+        note_key = r["note_key"]
+        if note_key not in best:
+            best[note_key] = (r["category"], r["cnt"])
+
+    sorted_mappings = sorted(best.items(), key=lambda x: x[1][1], reverse=True)
+    return [(note, cat) for note, (cat, _) in sorted_mappings[:limit]]
+
+
 def sum_today_non_lump(
     conn: sqlite3.Connection,
     chat_id: int,
@@ -154,6 +181,7 @@ def sum_today_non_lump(
 
 
 def _row_to_transaction(row: sqlite3.Row) -> Transaction:
+    keys = row.keys()
     return Transaction(
         id=row["id"],
         chat_id=row["chat_id"],
@@ -166,5 +194,6 @@ def _row_to_transaction(row: sqlite3.Row) -> Transaction:
         ai_confidence=row["ai_confidence"],
         added_by_tg_user_id=row["added_by_tg_user_id"],
         created_at=datetime.fromisoformat(row["created_at"]),
-        is_lump_sum=bool(row["is_lump_sum"]) if "is_lump_sum" in row.keys() else False,
+        is_lump_sum=bool(row["is_lump_sum"]) if "is_lump_sum" in keys else False,
+        note=row["note"] if "note" in keys else None,
     )
