@@ -73,3 +73,4 @@ class PendingExtraction:
     source: TransactionSource
     confidence: float
     created_at: datetime
+    awaiting_new_cat_for_idx: int | None = None

@@ -155,3 +155,46 @@ def test_delete_older_than_nothing_to_purge(conn: sqlite3.Connection, chat) -> N
         source="text", confidence=1.0,
     )
     assert pending_repo.delete_older_than(conn, hours=24) == 0
+
+
+def test_set_awaiting_new_cat(conn: sqlite3.Connection, chat) -> None:
+    p = pending_repo.create(
+        conn, chat_id=chat.id, raw_text="x", transactions_json=_tx_json(),
+        source="text", confidence=1.0,
+    )
+    assert pending_repo.get_by_id(conn, p.id).awaiting_new_cat_for_idx is None
+
+    pending_repo.set_awaiting_new_cat(conn, p.id, 2)
+    assert pending_repo.get_by_id(conn, p.id).awaiting_new_cat_for_idx == 2
+
+    pending_repo.set_awaiting_new_cat(conn, p.id, None)
+    assert pending_repo.get_by_id(conn, p.id).awaiting_new_cat_for_idx is None
+
+
+def test_find_by_preview_msg_id(conn: sqlite3.Connection, chat) -> None:
+    p = pending_repo.create(
+        conn, chat_id=chat.id, raw_text="x", transactions_json=_tx_json(),
+        source="text", confidence=1.0,
+    )
+    pending_repo.set_preview_msg_id(conn, p.id, 777)
+
+    found = pending_repo.find_by_preview_msg_id(conn, chat.id, 777)
+    assert found is not None
+    assert found.id == p.id
+
+    assert pending_repo.find_by_preview_msg_id(conn, chat.id, 9999) is None
+
+
+def test_find_by_preview_msg_id_isolated_by_chat(conn: sqlite3.Connection, chat) -> None:
+    other_chat = chat_repo.create_pending(conn, 7777, "private", "Other")
+    chat_repo.set_status(conn, 7777, "active")
+    other = chat_repo.get_by_tg_id(conn, 7777)
+
+    p = pending_repo.create(
+        conn, chat_id=chat.id, raw_text="x", transactions_json=_tx_json(),
+        source="text", confidence=1.0,
+    )
+    pending_repo.set_preview_msg_id(conn, p.id, 555)
+
+    assert pending_repo.find_by_preview_msg_id(conn, chat.id, 555) is not None
+    assert pending_repo.find_by_preview_msg_id(conn, other.id, 555) is None

@@ -1,5 +1,22 @@
 # Changelog
 
+## [v_0.11.0] - 2026-06-08
+### Added
+- `migrations/006_pending_awaiting_new_cat.sql` — adds nullable `awaiting_new_cat_for_idx INTEGER` column to `pending_extractions` to track which preview item is currently waiting for a user-typed new category name.
+- Per-item `📂 «{item}» → {category}` button on every preview (text, voice). Click → preview message is edited to show a category picker for that item (existing categories of the same kind in two columns, current category marked with `✓`).
+- Category picker buttons: pick any existing category (`txc:catpick:<pid>:<idx>:<cat_id>`) or start a "create new" flow (`txc:catnew:<pid>:<idx>`). Returns to preview view via `← Назад` (`txc:catback:<pid>`).
+- Create-new flow: clicking `✏ Создать новую` sets `awaiting_new_cat_for_idx` on the pending row and edits the preview message to "Ответь на это сообщение названием новой категории". User replies (text OR voice) — the reply is detected by `reply_to_message.message_id == preview_msg_id`, the name is validated (≤30 chars, no leading `/`) and applied. Voice replies are transcribed via Whisper first.
+- Case-insensitive existing-category match on the reply path: if user replies with a name that already exists (e.g. `сигареты` when chat already has `Сигареты`), the existing category is reused, not duplicated. `is_new_category` flag stays `false` in that case.
+- 3 new tests in `test_pending_repo.py` covering `set_awaiting_new_cat`, `find_by_preview_msg_id`, and chat-isolation of `find_by_preview_msg_id`.
+
+### Changed
+- `_handle_new_category_name` strips trailing punctuation (`.,;!?`) from the supplied name. Whisper transcripts often end with a period — `«Сигареты.»` → `Сигареты`.
+- `_maybe_handle_category_reply` helper unifies reply-detection for both `on_free_text` and `on_free_voice` handlers — single source of truth.
+- `_build_preview_view(pid, ...)` — `pid` is now a required positional parameter, not an `Optional`. Forgetting to pass it previously produced keyboards with `callback_data="txc:ok:None"` and "bad callback" toasts on every click. The type signature now refuses construction without a valid id.
+
+### Known limitations (deferred to v_0.12.0)
+- AI sometimes classifies niche words (e.g. "стики" — IQOS heatsticks) as `Прочее` instead of `Сигареты` even after the user has corrected the same word before. Llama-3.3 only sees the chat's category list, not the chat's *history of mappings*. The v_0.11.0 picker provides a one-click fix; v_0.12.0 will enrich the AI prompt with `(item_note → category)` pairs from the chat's past transactions so the model learns from previous corrections.
+
 ## [v_0.10.0] - 2026-06-07
 ### Added
 - `migrations/005_pending_extractions.sql` — new `pending_extractions` table (`id`, `chat_id` FK CASCADE, `preview_msg_id`, `raw_text`, `transactions` JSON TEXT, `source`, `confidence`, `created_at`) with indexes on `chat_id` and `created_at`.

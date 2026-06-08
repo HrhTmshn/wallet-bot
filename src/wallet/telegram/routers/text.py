@@ -19,7 +19,7 @@ from wallet.ai.interfaces import (
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
-from wallet.domain.models import Chat, TransactionSource
+from wallet.domain.models import Chat, PendingExtraction, TransactionSource
 from wallet.domain.budget import check_today_spend
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
@@ -37,6 +37,7 @@ _KIND_LABELS = {
 
 MAX_INPUT_CHARS = 500
 MAX_VOICE_SECONDS = 120
+MAX_NEW_CATEGORY_CHARS = 30
 
 
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/"))
@@ -49,6 +50,10 @@ async def on_free_text(
     text = (message.text or "").strip()
     if not text:
         return
+
+    if await _maybe_handle_category_reply(message, text, conn, chat_record):
+        return
+
     if len(text) > MAX_INPUT_CHARS:
         await message.reply(
             f"Слишком длинно ({len(text)} симв.). Опиши покупки покороче."
@@ -102,6 +107,9 @@ async def on_free_voice(
         await message.reply("Не расслышал. Попробуй ещё раз чётче или текстом.")
         return
 
+    if await _maybe_handle_category_reply(message, transcript, conn, chat_record):
+        return
+
     await _run_intake_pipeline(
         message, transcript, conn, chat_record, extractor,
         source="voice", intro=f"🎙 Распознал: «{transcript}»",
@@ -142,16 +150,174 @@ async def on_toggle_lump(
     tx_dicts[idx]["is_lump_sum"] = not current
     pending_repo.update_transactions(conn, pid, json.dumps(tx_dicts))
 
-    items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
-    warning = _compute_warning(items, conn, chat_record)
-    preview = _render_preview(items, chat_record.currency, pending.confidence, warning)
-    kb = _build_confirm_keyboard(items, pid)
+    await _render_preview(callback, pending, tx_dicts, conn, chat_record)
+    await callback.answer("Тип переключён")
+
+
+@router.callback_query(F.data.startswith("txc:cat:"))
+async def on_show_picker(
+    callback: CallbackQuery,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        _, _, pid_str, idx_str = (callback.data or "").split(":", 3)
+        pid = int(pid_str)
+        idx = int(idx_str)
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    if pending.awaiting_new_cat_for_idx is not None:
+        pending_repo.set_awaiting_new_cat(conn, pid, None)
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+    if not (0 <= idx < len(tx_dicts)):
+        await callback.answer("out of range", show_alert=True)
+        return
+
+    try:
+        item = ParsedTransaction.model_validate(tx_dicts[idx])
+    except Exception:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+
+    cats = category_repo.list_for_chat(conn, chat_record.id, kind=item.kind)
+    text = _render_picker_text(item)
+    kb = _build_picker_keyboard(pid, idx, item, cats)
     if callback.message is not None:
         try:
-            await callback.message.edit_text(preview, reply_markup=kb)
+            await callback.message.edit_text(text, reply_markup=kb)
         except Exception:
             pass
-    await callback.answer("Тип переключён")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("txc:catpick:"))
+async def on_pick_existing(
+    callback: CallbackQuery,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        _, _, pid_str, idx_str, cat_id_str = (callback.data or "").split(":", 4)
+        pid = int(pid_str)
+        idx = int(idx_str)
+        cat_id = int(cat_id_str)
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    cat = category_repo.get_by_id(conn, cat_id)
+    if cat is None or cat.chat_id != chat_record.id:
+        await callback.answer("Категория не найдена", show_alert=True)
+        return
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+    if not (0 <= idx < len(tx_dicts)):
+        await callback.answer("out of range", show_alert=True)
+        return
+
+    tx_dicts[idx]["category_name"] = cat.name
+    tx_dicts[idx]["is_new_category"] = False
+    pending_repo.update_transactions(conn, pid, json.dumps(tx_dicts))
+    pending_repo.set_awaiting_new_cat(conn, pid, None)
+
+    await _render_preview(callback, pending, tx_dicts, conn, chat_record)
+    await callback.answer("Категория обновлена")
+
+
+@router.callback_query(F.data.startswith("txc:catnew:"))
+async def on_start_new_category(
+    callback: CallbackQuery,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        _, _, pid_str, idx_str = (callback.data or "").split(":", 3)
+        pid = int(pid_str)
+        idx = int(idx_str)
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+    if not (0 <= idx < len(tx_dicts)):
+        await callback.answer("out of range", show_alert=True)
+        return
+
+    try:
+        item = ParsedTransaction.model_validate(tx_dicts[idx])
+    except Exception:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+
+    pending_repo.set_awaiting_new_cat(conn, pid, idx)
+    text = _render_newcat_text(item)
+    kb = _build_newcat_keyboard(pid)
+    if callback.message is not None:
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            pass
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("txc:catback:"))
+async def on_picker_back(
+    callback: CallbackQuery,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    try:
+        pid = int((callback.data or "").split(":", 2)[2])
+    except (ValueError, IndexError):
+        await callback.answer("bad callback", show_alert=True)
+        return
+
+    pending = pending_repo.get_by_id(conn, pid)
+    if pending is None or pending.chat_id != chat_record.id:
+        await callback.answer("Уже обработано")
+        return
+
+    if pending.awaiting_new_cat_for_idx is not None:
+        pending_repo.set_awaiting_new_cat(conn, pid, None)
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        await callback.answer("Ошибка данных", show_alert=True)
+        return
+
+    await _render_preview(callback, pending, tx_dicts, conn, chat_record)
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("txc:ok:"))
@@ -262,6 +428,85 @@ async def on_confirm_no(
     await callback.answer("Отменено")
 
 
+async def _maybe_handle_category_reply(
+    message: Message,
+    text: str,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> bool:
+    if message.reply_to_message is None:
+        return False
+    pending = pending_repo.find_by_preview_msg_id(
+        conn, chat_record.id, message.reply_to_message.message_id
+    )
+    if pending is None or pending.awaiting_new_cat_for_idx is None:
+        return False
+    await _handle_new_category_name(message, pending, text, conn, chat_record)
+    return True
+
+
+async def _handle_new_category_name(
+    message: Message,
+    pending: PendingExtraction,
+    name: str,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    idx = pending.awaiting_new_cat_for_idx
+    if idx is None:
+        return
+    name = name.strip().rstrip(".,;!?")
+    if not name or name.startswith("/"):
+        await message.reply(
+            "Имя категории не может быть пустым или начинаться с /. Попробуй ещё раз."
+        )
+        return
+    if len(name) > MAX_NEW_CATEGORY_CHARS:
+        await message.reply(
+            f"Имя слишком длинное (макс {MAX_NEW_CATEGORY_CHARS} симв.). Сократи."
+        )
+        return
+
+    try:
+        tx_dicts = json.loads(pending.transactions_json)
+    except json.JSONDecodeError:
+        return
+    if not (0 <= idx < len(tx_dicts)):
+        return
+
+    item_kind = tx_dicts[idx].get("kind")
+    existing = next(
+        (
+            c for c in category_repo.list_for_chat(conn, chat_record.id, kind=item_kind)
+            if c.name.lower() == name.lower()
+        ),
+        None,
+    )
+    if existing is not None:
+        tx_dicts[idx]["category_name"] = existing.name
+        tx_dicts[idx]["is_new_category"] = False
+    else:
+        tx_dicts[idx]["category_name"] = name
+        tx_dicts[idx]["is_new_category"] = True
+
+    pending_repo.update_transactions(conn, pending.id, json.dumps(tx_dicts))
+    pending_repo.set_awaiting_new_cat(conn, pending.id, None)
+
+    if pending.preview_msg_id is not None:
+        text, kb = _build_preview_view(
+            pending.id, tx_dicts, pending.confidence, conn, chat_record
+        )
+        try:
+            await message.bot.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=pending.preview_msg_id,
+                text=text,
+                reply_markup=kb,
+            )
+        except Exception:
+            logger.exception("edit preview after newcat reply failed")
+
+
 async def _run_intake_pipeline(
     message: Message,
     text: str,
@@ -304,13 +549,45 @@ async def _run_intake_pipeline(
         confidence=float(result.confidence),
     )
 
-    warning = _compute_warning(valid, conn, chat_record)
-    preview = _render_preview(valid, chat_record.currency, result.confidence, warning)
+    body, kb = _build_preview_view(
+        pending.id, tx_dicts, result.confidence, conn, chat_record
+    )
+    preview = body
     if intro:
         preview = f"{intro}\n\n{preview}"
-    kb = _build_confirm_keyboard(valid, pending.id)
     sent = await message.reply(preview, reply_markup=kb)
     pending_repo.set_preview_msg_id(conn, pending.id, sent.message_id)
+
+
+async def _render_preview(
+    callback: CallbackQuery,
+    pending: PendingExtraction,
+    tx_dicts: list[dict],
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    text, kb = _build_preview_view(
+        pending.id, tx_dicts, pending.confidence, conn, chat_record
+    )
+    if callback.message is not None:
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            pass
+
+
+def _build_preview_view(
+    pid: int,
+    tx_dicts: list[dict],
+    confidence: float,
+    conn: sqlite3.Connection,
+    chat: Chat,
+) -> tuple[str, InlineKeyboardMarkup]:
+    items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
+    warning = _compute_warning(items, conn, chat)
+    text = _render_preview_text(items, chat.currency, confidence, warning)
+    kb = _build_confirm_keyboard(items, pid)
+    return text, kb
 
 
 def _compute_warning(
@@ -341,16 +618,71 @@ def _build_confirm_keyboard(
         InlineKeyboardButton(text="❌ Отмена", callback_data=f"txc:no:{pid}"),
     ]]
     for idx, t in enumerate(items):
-        if t.kind != "expense":
-            continue
-        if t.is_lump_sum:
-            label = f"🔁 «{_short(t)}» → ежедневная"
-        else:
-            label = f"🔁 «{_short(t)}» → разовая"
+        if t.kind == "expense":
+            if t.is_lump_sum:
+                lump_label = f"🔁 «{_short(t)}» → ежедневная"
+            else:
+                lump_label = f"🔁 «{_short(t)}» → разовая"
+            rows.append([
+                InlineKeyboardButton(text=lump_label, callback_data=f"txc:lump:{pid}:{idx}")
+            ])
+        cat_label = f"📂 «{_short(t)}» → {t.category_name}"
+        if len(cat_label) > 60:
+            cat_label = cat_label[:58] + "…"
         rows.append([
-            InlineKeyboardButton(text=label, callback_data=f"txc:lump:{pid}:{idx}")
+            InlineKeyboardButton(text=cat_label, callback_data=f"txc:cat:{pid}:{idx}")
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _render_picker_text(item: ParsedTransaction) -> str:
+    label = item.note or item.category_name
+    return (
+        f"Выбери категорию для «{label}» ({_KIND_LABELS[item.kind]} · "
+        f"{item.amount:.2f}):"
+    )
+
+
+def _build_picker_keyboard(
+    pid: int, idx: int, item: ParsedTransaction, cats
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for c in cats:
+        marker = "✓ " if c.name == item.category_name and not item.is_new_category else ""
+        row.append(
+            InlineKeyboardButton(
+                text=f"{marker}{c.name}",
+                callback_data=f"txc:catpick:{pid}:{idx}:{c.id}",
+            )
+        )
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([
+        InlineKeyboardButton(text="✏ Создать новую", callback_data=f"txc:catnew:{pid}:{idx}")
+    ])
+    rows.append([
+        InlineKeyboardButton(text="← Назад", callback_data=f"txc:catback:{pid}")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _render_newcat_text(item: ParsedTransaction) -> str:
+    label = item.note or item.category_name
+    return (
+        f"Ответь на это сообщение названием новой категории для «{label}» "
+        f"(до {MAX_NEW_CATEGORY_CHARS} симв.).\n\n"
+        f"Или ← Назад чтобы вернуться к превью."
+    )
+
+
+def _build_newcat_keyboard(pid: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="← Назад", callback_data=f"txc:catback:{pid}")
+    ]])
 
 
 def _short(t: ParsedTransaction) -> str:
@@ -358,7 +690,7 @@ def _short(t: ParsedTransaction) -> str:
     return text if len(text) <= 20 else text[:18] + "…"
 
 
-def _render_preview(
+def _render_preview_text(
     items: list[ParsedTransaction],
     currency: str,
     confidence: float,

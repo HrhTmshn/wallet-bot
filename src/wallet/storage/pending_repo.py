@@ -55,6 +55,28 @@ def update_transactions(
         )
 
 
+def set_awaiting_new_cat(
+    conn: sqlite3.Connection, pending_id: int, tx_idx: int | None
+) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE pending_extractions SET awaiting_new_cat_for_idx = ? WHERE id = ?",
+            (tx_idx, pending_id),
+        )
+
+
+def find_by_preview_msg_id(
+    conn: sqlite3.Connection, chat_id: int, preview_msg_id: int
+) -> PendingExtraction | None:
+    row = conn.execute(
+        "SELECT * FROM pending_extractions "
+        "WHERE chat_id = ? AND preview_msg_id = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (chat_id, preview_msg_id),
+    ).fetchone()
+    return _row_to_pending(row) if row else None
+
+
 def delete(conn: sqlite3.Connection, pending_id: int) -> bool:
     with conn:
         cur = conn.execute(
@@ -73,6 +95,9 @@ def delete_older_than(conn: sqlite3.Connection, hours: int) -> int:
 
 
 def _row_to_pending(row: sqlite3.Row) -> PendingExtraction:
+    awaiting = None
+    if "awaiting_new_cat_for_idx" in row.keys():
+        awaiting = row["awaiting_new_cat_for_idx"]
     return PendingExtraction(
         id=row["id"],
         chat_id=row["chat_id"],
@@ -82,4 +107,5 @@ def _row_to_pending(row: sqlite3.Row) -> PendingExtraction:
         source=row["source"],
         confidence=float(row["confidence"]),
         created_at=datetime.fromisoformat(row["created_at"]),
+        awaiting_new_cat_for_idx=awaiting,
     )
