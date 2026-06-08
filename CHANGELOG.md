@@ -1,5 +1,20 @@
 # Changelog
 
+## [v_0.13.0] - 2026-06-08
+### Added
+- `ai/interfaces.py`: new `ReceiptParser` Protocol — `async def parse(image: bytes, mime: str, ctx: ChatContext) -> ExtractedIntent`. Returns the same `ExtractedIntent` shape as text/voice extractors, so the whole intake pipeline (preview, picker, lump toggle, confirm) is reused as-is.
+- `ai/receipt_provider.py`: `GeminiReceiptParser` via `google-genai` multimodal — sends an inline JPEG part + a text prompt to `gemini-2.5-flash` with `response_schema=ExtractedIntent`. Same error-class hierarchy as text-Gemini.
+- `ai/prompts.py`: `RECEIPT_SYSTEM_PROMPT` with explicit rules for fiscal receipts — extract each item line as a separate transaction, ignore "ИТОГО / СУМА / НДС / СДАЧА" non-item rows, prefer Аптека/Бытовая химия/etc. over Прочее, OCR-confidence calibration, "if photo is not a receipt → empty result with clarification". `build_receipt_user_prompt(ctx)` reuses the shared `_build_context_block(ctx)` helper (extracted from `build_user_prompt` to avoid duplication) — so receipts also get the categories list and the `learned_mappings` history block from v_0.12.0.
+- `telegram/routers/text.py`: `on_free_photo` handler with `MAX_RECEIPT_BYTES = 5_000_000`. Downloads the largest resolution from `message.photo[-1]`, calls `ReceiptParser`, feeds the result through the new shared `_process_extracted_intent` helper with `source="receipt"` and `intro="📸 Распознал чек:"`.
+- Pipeline refactor: extracted `_build_chat_context(conn, chat)` and `_process_extracted_intent(message, result, ...)` from the previously monolithic `_run_intake_pipeline`. Photo handler and text/voice handler now share the post-extraction logic — adding a new intake source (e.g. PDF, video) is now ~30 lines instead of ~70.
+- `WalletBot.__init__` accepts a `receipt_parser` parameter; `__main__.py` builds `GeminiReceiptParser` from the same Google AI Studio key as the text fallback; aiogram DI propagates it to the new handler via `dp.start_polling(..., receipt_parser=parser)`.
+- 5 new tests in `test_receipt_provider.py`: happy path (multi-item parse), unreadable receipt (clarification), empty Gemini response (`AIBadResponse`), invalid JSON (`AIBadResponse`), rate limit (`AIRateLimited`). Existing `_build_chat_context` / `_process_extracted_intent` indirectly tested by existing `test_learned_mappings.py` and the smoke test.
+
+### Known limitations
+- Receipt total may differ from item sum by a small "знижка / скидка / ИТОГО round-down" amount (typically ±0.05–0.50 UAH). AI extracts items correctly but does not apply the discount line — discount handling is intentionally deferred. If/when it becomes a real annoyance, the plan is to have the parser also return `receipt_total` and add a "sum mismatch" warning to the preview, letting the user decide whether to fix manually or accept the rounding.
+- OCR is non-deterministic on Cyrillic — same receipt may transliterate as "перец" once and "перець" another time. `learned_mappings` from v_0.12.0 treats these as distinct keys; a future fuzzy-match pass could collapse them.
+- Free-tier Gemini multimodal occasionally returns 429 under concurrent intake load (photo + voice + text at once). The handler surfaces "Gemini занят, попробуй через минуту" and the retry works — same pattern as text/voice rate-limit handling, not logged as a warning (rate-limit is expected behavior on free tiers).
+
 ## [v_0.12.0] - 2026-06-08
 ### Added
 - `migrations/007_transactions_note.sql` — adds nullable `note TEXT` column to `transactions`. The AI-extracted short item name (e.g. "молоко", "стики") was being shown in the preview and the persisted confirm message but was lost on confirm; it is now stored per row so the bot can learn from history.

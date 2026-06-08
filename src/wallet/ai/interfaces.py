@@ -11,6 +11,10 @@ class TranscriptionProvider(Protocol):
     async def transcribe(self, audio: bytes, mime: str, lang_hint: str = "ru") -> str: ...
 
 
+class ReceiptParser(Protocol):
+    async def parse(self, image: bytes, mime: str, ctx: ChatContext) -> ExtractedIntent: ...
+
+
 class AIProviderError(Exception):
     pass
 

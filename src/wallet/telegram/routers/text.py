@@ -16,6 +16,7 @@ from wallet.ai.interfaces import (
     AIProviderError,
     AIRateLimited,
     IntentExtractor,
+    ReceiptParser,
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
@@ -38,6 +39,7 @@ _KIND_LABELS = {
 MAX_INPUT_CHARS = 500
 MAX_VOICE_SECONDS = 120
 MAX_NEW_CATEGORY_CHARS = 30
+MAX_RECEIPT_BYTES = 5_000_000
 
 
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/"))
@@ -113,6 +115,54 @@ async def on_free_voice(
     await _run_intake_pipeline(
         message, transcript, conn, chat_record, extractor,
         source="voice", intro=f"🎙 Распознал: «{transcript}»",
+    )
+
+
+@router.message(StateFilter(None), F.photo)
+async def on_free_photo(
+    message: Message,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    receipt_parser: ReceiptParser,
+    bot: Bot,
+) -> None:
+    if not message.photo:
+        return
+    photo = message.photo[-1]
+    if photo.file_size and photo.file_size > MAX_RECEIPT_BYTES:
+        await message.reply(
+            f"Фото слишком тяжёлое ({photo.file_size // 1024} KB, лимит "
+            f"{MAX_RECEIPT_BYTES // 1024} KB). Сожми или переснимь."
+        )
+        return
+
+    try:
+        buf = BytesIO()
+        await bot.download(photo, destination=buf)
+        buf.seek(0)
+        image = buf.read()
+    except Exception:
+        logger.exception("photo download failed chat=%s", chat_record.id)
+        await message.reply("Не получилось скачать фото. Попробуй ещё раз.")
+        return
+
+    ctx = _build_chat_context(conn, chat_record)
+    try:
+        result = await receipt_parser.parse(image, "image/jpeg", ctx)
+    except AIRateLimited:
+        await message.reply("Gemini занят. Попробуй через минуту.")
+        return
+    except (AIBadResponse, AIProviderError):
+        logger.exception("receipt parser failed chat=%s", chat_record.id)
+        await message.reply(
+            "Не получилось распознать чек. Переснимь при хорошем свете."
+        )
+        return
+
+    await _process_extracted_intent(
+        message, result, raw_text="[receipt photo]",
+        conn=conn, chat_record=chat_record,
+        source="receipt", intro="📸 Распознал чек:",
     )
 
 
@@ -508,6 +558,20 @@ async def _handle_new_category_name(
             logger.exception("edit preview after newcat reply failed")
 
 
+def _build_chat_context(
+    conn: sqlite3.Connection, chat_record: Chat
+) -> ChatContext:
+    cats = category_repo.list_for_chat(conn, chat_record.id)
+    learned = transaction_repo.top_note_category_mappings(conn, chat_record.id)
+    return ChatContext(
+        now_utc=now_utc(),
+        timezone=chat_record.timezone,
+        currency=chat_record.currency,
+        categories=[CategoryHint(name=c.name, kind=c.kind) for c in cats],
+        learned_mappings=learned,
+    )
+
+
 async def _run_intake_pipeline(
     message: Message,
     text: str,
@@ -517,15 +581,7 @@ async def _run_intake_pipeline(
     source: TransactionSource,
     intro: str | None = None,
 ) -> None:
-    cats = category_repo.list_for_chat(conn, chat_record.id)
-    learned = transaction_repo.top_note_category_mappings(conn, chat_record.id)
-    ctx = ChatContext(
-        now_utc=now_utc(),
-        timezone=chat_record.timezone,
-        currency=chat_record.currency,
-        categories=[CategoryHint(name=c.name, kind=c.kind) for c in cats],
-        learned_mappings=learned,
-    )
+    ctx = _build_chat_context(conn, chat_record)
     try:
         result = await extractor.extract(text, ctx)
     except AIRateLimited:
@@ -536,6 +592,23 @@ async def _run_intake_pipeline(
         await message.reply("Не получилось разобрать. Попробуй переформулировать или /add.")
         return
 
+    await _process_extracted_intent(
+        message, result, raw_text=text,
+        conn=conn, chat_record=chat_record,
+        source=source, intro=intro,
+    )
+
+
+async def _process_extracted_intent(
+    message: Message,
+    result,
+    *,
+    raw_text: str,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    source: TransactionSource,
+    intro: str | None = None,
+) -> None:
     valid = [t for t in result.transactions if t.amount > 0]
     if not valid:
         if result.clarification_needed:
@@ -546,7 +619,7 @@ async def _run_intake_pipeline(
     pending = pending_repo.create(
         conn,
         chat_id=chat_record.id,
-        raw_text=text,
+        raw_text=raw_text,
         transactions_json=json.dumps(tx_dicts),
         source=source,
         confidence=float(result.confidence),
