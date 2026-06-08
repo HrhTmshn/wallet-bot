@@ -25,6 +25,7 @@ from wallet.domain.budget import check_today_spend
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, pending_repo, transaction_repo
+from wallet.telegram.routers.tx_edit import maybe_handle_tx_edit_reply
 
 logger = get_logger("router.text")
 
@@ -51,6 +52,9 @@ async def on_free_text(
 ) -> None:
     text = (message.text or "").strip()
     if not text:
+        return
+
+    if await maybe_handle_tx_edit_reply(message, text, conn, chat_record):
         return
 
     if await _maybe_handle_category_reply(message, text, conn, chat_record):
@@ -107,6 +111,9 @@ async def on_free_voice(
 
     if not transcript:
         await message.reply("Не расслышал. Попробуй ещё раз чётче или текстом.")
+        return
+
+    if await maybe_handle_tx_edit_reply(message, transcript, conn, chat_record):
         return
 
     if await _maybe_handle_category_reply(message, transcript, conn, chat_record):

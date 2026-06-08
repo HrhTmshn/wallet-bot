@@ -68,6 +68,117 @@ def list_in_period(
     return [_row_to_transaction(r) for r in rows]
 
 
+def list_recent(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> list[Transaction]:
+    rows = conn.execute(
+        """SELECT * FROM transactions
+           WHERE chat_id = ?
+           ORDER BY occurred_at DESC, id DESC
+           LIMIT ? OFFSET ?""",
+        (chat_id, limit, offset),
+    ).fetchall()
+    return [_row_to_transaction(r) for r in rows]
+
+
+def count_for_chat(conn: sqlite3.Connection, chat_id: int) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE chat_id = ?", (chat_id,)
+    ).fetchone()
+    return int(row["n"])
+
+
+def update_amount(
+    conn: sqlite3.Connection, tx_id: int, chat_id: int, amount: float
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE transactions SET amount = ? WHERE id = ? AND chat_id = ?",
+            (amount, tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
+def update_note(
+    conn: sqlite3.Connection, tx_id: int, chat_id: int, note: str | None
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE transactions SET note = ? WHERE id = ? AND chat_id = ?",
+            (note, tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
+def update_occurred_at(
+    conn: sqlite3.Connection, tx_id: int, chat_id: int, occurred_at_utc: datetime
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE transactions SET occurred_at = ? WHERE id = ? AND chat_id = ?",
+            (occurred_at_utc.isoformat(timespec="seconds"), tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
+def update_category(
+    conn: sqlite3.Connection, tx_id: int, chat_id: int, category_id: int
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE transactions SET category_id = ? WHERE id = ? AND chat_id = ?",
+            (category_id, tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
+def update_kind(
+    conn: sqlite3.Connection,
+    tx_id: int,
+    chat_id: int,
+    kind: TransactionKind,
+    *,
+    reset_lump: bool = False,
+) -> bool:
+    with conn:
+        if reset_lump:
+            cur = conn.execute(
+                "UPDATE transactions SET kind = ?, is_lump_sum = 0 "
+                "WHERE id = ? AND chat_id = ?",
+                (kind, tx_id, chat_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE transactions SET kind = ? WHERE id = ? AND chat_id = ?",
+                (kind, tx_id, chat_id),
+            )
+    return cur.rowcount > 0
+
+
+def update_is_lump_sum(
+    conn: sqlite3.Connection, tx_id: int, chat_id: int, is_lump_sum: bool
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE transactions SET is_lump_sum = ? WHERE id = ? AND chat_id = ?",
+            (1 if is_lump_sum else 0, tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
+def delete(conn: sqlite3.Connection, tx_id: int, chat_id: int) -> bool:
+    with conn:
+        cur = conn.execute(
+            "DELETE FROM transactions WHERE id = ? AND chat_id = ?",
+            (tx_id, chat_id),
+        )
+    return cur.rowcount > 0
+
+
 def sum_by_kind(
     conn: sqlite3.Connection,
     chat_id: int,

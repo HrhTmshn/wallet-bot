@@ -75,3 +75,17 @@ class PendingExtraction:
     confidence: float
     created_at: datetime
     awaiting_new_cat_for_idx: int | None = None
+
+
+TxEditField = Literal["amount", "note", "date", "new_category"]
+
+
+@dataclass(frozen=True)
+class PendingTxEdit:
+    chat_id: int
+    prompt_msg_id: int
+    transaction_id: int
+    field: TxEditField
+    card_msg_id: int
+    list_page: int
+    created_at: datetime

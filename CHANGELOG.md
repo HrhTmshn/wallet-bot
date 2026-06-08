@@ -1,5 +1,27 @@
 # Changelog
 
+## [v_0.14.0] - 2026-06-08
+### Added
+- `migrations/008_pending_tx_edits.sql` — new `pending_tx_edits` table (`chat_id` FK CASCADE, `prompt_msg_id`, `transaction_id` FK CASCADE, `field` CHECK in `amount|note|date|new_category`, `card_msg_id`, `list_page`, `created_at`) with composite primary key `(chat_id, prompt_msg_id)`. Persists the "waiting for user reply" state across bot restarts.
+- `storage/transaction_repo.py` — write methods: `list_recent(limit, offset)`, `count_for_chat()`, `update_amount/note/occurred_at/category/kind/is_lump_sum`, `delete`. All updates take `chat_id` as a safety filter so a forged callback cannot mutate another chat's row.
+- `storage/pending_tx_edits_repo.py` — `create / get_by_prompt_msg / delete / cleanup_stale(hours)`. `INSERT OR REPLACE` on conflict so re-prompting on the same message id just overwrites the old expectation.
+- `telegram/routers/tx_edit.py` — new router with `/transactions` command, list view (10 per page, `← Старее` / `Новее →` / `Закрыть` navigation), per-transaction card view (date, kind, category, amount, note, source, lump flag), and inline editing of every field. Date editing offers `Сегодня` (snap to today, absolute) + `-1/+1/-3/+3/-7/+7 дн` (deltas relative to the transaction's current date) + `✏ Свой ввод (reply)` for `DD.MM.YYYY` / `DD.MM`. Category editing reuses a 2-column picker + "✏ Создать новую" via reply. Amount and note editing use reply-based input. Type switch resets lump flag when toggling to/from expense.
+- Reply handler `maybe_handle_tx_edit_reply` called from `on_free_text` and `on_free_voice` before existing intake — picks up replies to `pending_tx_edits` prompts and applies them. Survives bot restart because state lives in DB. **All edit UI lives in one message:** card → sub-menu → reply prompt → updated card are all `edit_text` calls on the same Telegram message, never new messages — so the chat doesn't fill up with stale dialog clones. Reply consumes the prompt and refreshes the card in place; if the message is older than 48h and edit fails, the refreshed card is sent as a fresh reply instead.
+- Startup GC: `__main__` also purges `pending_tx_edits` older than 24h after migrations run (same pattern as `pending_extractions` since v_0.10.0). Stale rows are also cleaned proactively when the user navigates "← Назад" out of a reply prompt without answering.
+- 24 new tests across `test_tx_edit_repo.py` (15: list ordering, pagination, chat isolation, all updates with cross-chat protection, idempotent delete) and `test_pending_tx_edits_repo.py` (9: CRUD, INSERT-OR-REPLACE on conflict, chat isolation, cascade on chat delete and on transaction delete, stale cleanup).
+
+### Changed
+- `WalletBot.__init__` wires `tx_edit_router` between `transactions_router` and `reports_router`. Order matters because `common_router` is the catch-all and must stay last.
+- `common.py` `HELP_TEXT` gains a "Просмотр и правки" section; `START_TEXT` lists `/transactions` in the main commands block.
+
+### Why this release
+Until v_0.13.0 there was no way to fix a transaction after the preview was confirmed. The intake-time 📂 picker could only change the category — wrong amount, wrong note, wrong date all required raw SQL to fix. v_0.14.0 makes every field of every transaction editable from inside the bot, with the same UX patterns already used for intake (reply-based for free-text fields, inline buttons for enumerated choices). This is also the foundation for a future v_0.17.0 "find by description" AI feature — once an edit UI exists, an AI search layer can route findings into it.
+
+### Known limitations
+- The AI extractor does not currently understand future dates ("завтра потрачу на квартплату 3500" likely records today's date, not tomorrow's). Workaround: open `/transactions`, tap the row, tap 📅 Дата → "Завтра". A future change to `SYSTEM_PROMPT` could teach the AI to handle future dates directly.
+- No audit log of edits. If a wrong edit is made there is no "undo" — the user has to remember the previous value. Acceptable for a single-user pet project; revisit if multiple users start sharing chats actively.
+- Telegram refuses `edit_message_text` on messages older than 48h. On fail, the router falls back to sending the updated state as a new message — the original card stays stale but the user gets the latest state.
+
 ## [v_0.13.0] - 2026-06-08
 ### Added
 - `ai/interfaces.py`: new `ReceiptParser` Protocol — `async def parse(image: bytes, mime: str, ctx: ChatContext) -> ExtractedIntent`. Returns the same `ExtractedIntent` shape as text/voice extractors, so the whole intake pipeline (preview, picker, lump toggle, confirm) is reused as-is.
