@@ -170,19 +170,6 @@ def test_budget_available_for_daily_subtracts_lump():
     assert b.available_for_daily == 12000.0
 
 
-def test_budget_current_target_uses_available_for_daily_and_days_remaining():
-    b = _budget(income=15000, lump=3000)
-    ref = datetime(2026, 6, 21, 12, 0, tzinfo=timezone.utc)  # 10 days remaining
-    assert b.days_remaining(ref=ref) == 10
-    assert b.current_target(ref=ref) == pytest.approx(1200.0)
-
-
-def test_budget_current_target_zero_when_period_done():
-    b = _budget(income=15000)
-    ref = datetime(2026, 7, 5, tzinfo=timezone.utc)
-    assert b.current_target(ref=ref) == 0.0
-
-
 def test_build_cycle_budget_pulls_lump_total_from_db(conn, chat, monkeypatch):
     from wallet.domain import budget as budget_mod
     food, _, salary, _ = _make_categories(conn, chat)

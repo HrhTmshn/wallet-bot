@@ -49,12 +49,6 @@ class MonthBudget:
             return 0.0
         return max(0.0, self.remaining) / days_left
 
-    def current_target(self, ref: datetime | None = None) -> float:
-        days_left = self.days_remaining(ref)
-        if days_left == 0:
-            return 0.0
-        return max(0.0, self.available_for_daily) / days_left
-
 
 def build_cycle_budget(
     conn: sqlite3.Connection,
@@ -103,7 +97,7 @@ def today_position(
     today_spent = transaction_repo.sum_today_non_lump(
         conn, chat_id, today_start, today_end
     )
-    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).current_target(ref)
+    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).remaining_per_day(ref)
     return TodayPosition(
         today_spent=today_spent,
         target_day=target,
@@ -127,7 +121,7 @@ def check_today_spend(
     )
     today_after = today_spent + new_amount
 
-    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).current_target(ref)
+    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).remaining_per_day(ref)
     over = target > 0 and today_after > target
     by = max(0.0, today_after - target) if over else 0.0
     return SpendCheck(

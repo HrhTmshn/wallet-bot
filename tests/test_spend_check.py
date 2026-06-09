@@ -137,7 +137,7 @@ def test_today_position_under_plan(conn, chat):
     _seed_income(conn, chat, 15000)
     _seed_expense_today(conn, chat, 200)
     pos = today_position(conn, chat, "Europe/Kyiv", None, ref=NOW_REF)
-    expected_target = 15000 / DAYS_REMAINING
+    expected_target = (15000 - 200) / DAYS_REMAINING
     assert pos.today_spent == 200.0
     assert pos.target_day == pytest.approx(expected_target)
     assert pos.remaining == pytest.approx(expected_target - 200)
@@ -148,10 +148,19 @@ def test_today_position_over_plan(conn, chat):
     _seed_income(conn, chat, 1000)
     _seed_expense_today(conn, chat, 200)
     pos = today_position(conn, chat, "Europe/Kyiv", None, ref=NOW_REF)
-    expected_target = 1000 / DAYS_REMAINING  # = 40
+    expected_target = max(0, 1000 - 200) / DAYS_REMAINING  # = 32
     assert pos.today_spent == 200.0
+    assert pos.target_day == pytest.approx(expected_target)
     assert pos.over is True
     assert pos.remaining == pytest.approx(expected_target - 200)
+
+
+def test_today_position_target_shrinks_with_spending(conn, chat):
+    _seed_income(conn, chat, 1500)
+    _seed_expense_today(conn, chat, 600)
+    pos = today_position(conn, chat, "Europe/Kyiv", None, ref=NOW_REF)
+    expected_target = (1500 - 600) / DAYS_REMAINING
+    assert pos.target_day == pytest.approx(expected_target)
 
 
 def test_today_position_ignores_today_lump(conn, chat):

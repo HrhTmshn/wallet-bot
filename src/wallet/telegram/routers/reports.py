@@ -218,19 +218,19 @@ def _render_today_block(pos: TodayPosition, currency: str) -> str:
 def _render_budget_block(budget, currency: str) -> str:
     days_left = budget.days_remaining()
     daily_spent = budget.expense_total - budget.lump_total
+    remaining = budget.available_for_daily - daily_spent
     lines = [
-        f"Доступно: {budget.available:.2f} {currency}",
-        f"(доход {budget.income_total:.2f} − накопления {budget.saving_total:.2f})",
+        f"Доход цикла: {budget.income_total:.2f} {currency}",
+        f"Накопления: −{budget.saving_total:.2f} {currency}",
     ]
     if budget.lump_total > 0:
-        lines.append(f"Крупные в цикле: {budget.lump_total:.2f} {currency}")
-        lines.append(f"К распределению: {budget.available_for_daily:.2f} {currency}")
-    lines.append(f"Потрачено ежедневных: {daily_spent:.2f} {currency}")
-    lines.append(f"Остаток: {budget.available_for_daily - daily_spent:.2f} {currency}")
+        lines.append(f"Крупные траты: −{budget.lump_total:.2f} {currency}")
+    lines.append(f"Потрачено ежедневных: −{daily_spent:.2f} {currency}")
     lines.append("")
+    lines.append(f"Доступно сейчас: {remaining:.2f} {currency}")
     if days_left > 0:
         lines.append(
-            f"Target/день: {budget.current_target():.2f} {currency} × {days_left} дн."
+            f"На день: {budget.remaining_per_day():.2f} {currency} × {days_left} дн."
         )
     else:
         lines.append("Цикл завершён.")
