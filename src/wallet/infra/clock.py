@@ -49,15 +49,18 @@ def cycle_bounds_utc(
     tz = ZoneInfo(tz_name)
     now_local = (ref.astimezone(tz) if ref else datetime.now(tz))
 
-    if now_local.day > pay_day:
+    last = calendar.monthrange(now_local.year, now_local.month)[1]
+    effective_payday = min(pay_day, last)
+
+    if now_local.day >= effective_payday:
         end_year, end_month = _next_month(now_local.year, now_local.month)
         start_year, start_month = now_local.year, now_local.month
     else:
         end_year, end_month = now_local.year, now_local.month
         start_year, start_month = _prev_month(now_local.year, now_local.month)
 
-    start_local = _midnight_after_pay_day(start_year, start_month, pay_day, tz)
-    end_local = _midnight_after_pay_day(end_year, end_month, pay_day, tz)
+    start_local = _midnight_of_pay_day(start_year, start_month, pay_day, tz)
+    end_local = _midnight_of_pay_day(end_year, end_month, pay_day, tz)
     return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
 
 
@@ -69,8 +72,7 @@ def _prev_month(year: int, month: int) -> tuple[int, int]:
     return (year - 1, 12) if month == 1 else (year, month - 1)
 
 
-def _midnight_after_pay_day(year: int, month: int, pay_day: int, tz) -> datetime:
+def _midnight_of_pay_day(year: int, month: int, pay_day: int, tz) -> datetime:
     last = calendar.monthrange(year, month)[1]
     effective = min(pay_day, last)
-    base = datetime(year, month, effective, tzinfo=tz)
-    return (base + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return datetime(year, month, effective, tzinfo=tz)

@@ -261,8 +261,8 @@ def test_cycle_bounds_before_pay_day():
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 5, 12, 0, tzinfo=tz)
     s, e = cycle_bounds_utc("Europe/Kyiv", 15, ref=ref)
-    assert s.astimezone(tz).date().isoformat() == "2026-05-16"
-    assert e.astimezone(tz).date().isoformat() == "2026-06-16"
+    assert s.astimezone(tz).date().isoformat() == "2026-05-15"
+    assert e.astimezone(tz).date().isoformat() == "2026-06-15"
 
 
 def test_cycle_bounds_after_pay_day():
@@ -271,18 +271,18 @@ def test_cycle_bounds_after_pay_day():
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 20, 12, 0, tzinfo=tz)
     s, e = cycle_bounds_utc("Europe/Kyiv", 15, ref=ref)
-    assert s.astimezone(tz).date().isoformat() == "2026-06-16"
-    assert e.astimezone(tz).date().isoformat() == "2026-07-16"
+    assert s.astimezone(tz).date().isoformat() == "2026-06-15"
+    assert e.astimezone(tz).date().isoformat() == "2026-07-15"
 
 
-def test_cycle_bounds_on_pay_day_is_last_day_of_cycle():
+def test_cycle_bounds_on_pay_day_starts_new_cycle():
     from zoneinfo import ZoneInfo
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 15, 12, 0, tzinfo=tz)
     s, e = cycle_bounds_utc("Europe/Kyiv", 15, ref=ref)
-    assert s.astimezone(tz).date().isoformat() == "2026-05-16"
-    assert e.astimezone(tz).date().isoformat() == "2026-06-16"
+    assert s.astimezone(tz).date().isoformat() == "2026-06-15"
+    assert e.astimezone(tz).date().isoformat() == "2026-07-15"
 
 
 def test_cycle_bounds_clamps_pay_day_31_in_february():
@@ -291,8 +291,18 @@ def test_cycle_bounds_clamps_pay_day_31_in_february():
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 2, 15, 12, 0, tzinfo=tz)
     s, e = cycle_bounds_utc("Europe/Kyiv", 31, ref=ref)
-    assert s.astimezone(tz).date().isoformat() == "2026-02-01"
-    assert e.astimezone(tz).date().isoformat() == "2026-03-01"
+    assert s.astimezone(tz).date().isoformat() == "2026-01-31"
+    assert e.astimezone(tz).date().isoformat() == "2026-02-28"
+
+
+def test_cycle_bounds_payday_31_on_feb_28_starts_new_cycle():
+    from zoneinfo import ZoneInfo
+    from wallet.infra.clock import cycle_bounds_utc
+    tz = ZoneInfo("Europe/Kyiv")
+    ref = datetime(2026, 2, 28, 12, 0, tzinfo=tz)
+    s, e = cycle_bounds_utc("Europe/Kyiv", 31, ref=ref)
+    assert s.astimezone(tz).date().isoformat() == "2026-02-28"
+    assert e.astimezone(tz).date().isoformat() == "2026-03-31"
 
 
 def test_cycle_bounds_year_boundary():
@@ -301,5 +311,5 @@ def test_cycle_bounds_year_boundary():
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2027, 1, 1, 12, 0, tzinfo=tz)
     s, e = cycle_bounds_utc("Europe/Kyiv", 10, ref=ref)
-    assert s.astimezone(tz).date().isoformat() == "2026-12-11"
-    assert e.astimezone(tz).date().isoformat() == "2027-01-11"
+    assert s.astimezone(tz).date().isoformat() == "2026-12-10"
+    assert e.astimezone(tz).date().isoformat() == "2027-01-10"
