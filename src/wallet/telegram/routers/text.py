@@ -41,6 +41,7 @@ MAX_INPUT_CHARS = 500
 MAX_VOICE_SECONDS = 120
 MAX_NEW_CATEGORY_CHARS = 30
 MAX_RECEIPT_BYTES = 5_000_000
+MAX_RECEIPT_PDF_BYTES = 10_000_000
 
 
 @router.message(StateFilter(None), F.text & ~F.text.startswith("/"))
@@ -170,6 +171,52 @@ async def on_free_photo(
         message, result, raw_text="[receipt photo]",
         conn=conn, chat_record=chat_record,
         source="receipt", intro="📸 Распознал чек:",
+    )
+
+
+@router.message(StateFilter(None), F.document.mime_type == "application/pdf")
+async def on_free_pdf(
+    message: Message,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    receipt_parser: ReceiptParser,
+    bot: Bot,
+) -> None:
+    doc = message.document
+    if doc is None or not doc.file_id:
+        return
+    if doc.file_size and doc.file_size > MAX_RECEIPT_PDF_BYTES:
+        await message.reply(
+            f"PDF слишком тяжёлый ({doc.file_size // 1024} KB, лимит "
+            f"{MAX_RECEIPT_PDF_BYTES // 1024} KB)."
+        )
+        return
+
+    try:
+        buf = BytesIO()
+        await bot.download(doc, destination=buf)
+        buf.seek(0)
+        pdf = buf.read()
+    except Exception:
+        logger.exception("pdf download failed chat=%s", chat_record.id)
+        await message.reply("Не получилось скачать PDF. Попробуй ещё раз.")
+        return
+
+    ctx = _build_chat_context(conn, chat_record)
+    try:
+        result = await receipt_parser.parse(pdf, "application/pdf", ctx)
+    except AIRateLimited:
+        await message.reply("Сервис распознавания занят. Попробуй через минуту.")
+        return
+    except (AIBadResponse, AIProviderError):
+        logger.exception("pdf receipt parser failed chat=%s", chat_record.id)
+        await message.reply("Не получилось распознать PDF-чек.")
+        return
+
+    await _process_extracted_intent(
+        message, result, raw_text="[receipt pdf]",
+        conn=conn, chat_record=chat_record,
+        source="receipt", intro="📄 Распознал PDF-чек:",
     )
 
 
