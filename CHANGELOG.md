@@ -1,5 +1,9 @@
 # Changelog
 
+## [v_0.14.1] - 2026-06-09
+### Changed
+- `telegram/routers/text.py` — three rate-limit reply strings now use the same neutral wording, "Сервис распознавания занят. Попробуй через минуту[ или напиши текстом]." Previously the receipt path leaked "Gemini", the voice path leaked "Whisper", and the text-extract path used a different phrasing ("AI-провайдер занят"). Provider names no longer surface to end users — if/when the underlying model switches (e.g. Whisper → another STT, Gemini → Claude), the copy stays correct without a code change. Voice keeps the "или напиши текстом" fallback hint.
+
 ## [v_0.14.0] - 2026-06-08
 ### Added
 - `migrations/008_pending_tx_edits.sql` — new `pending_tx_edits` table (`chat_id` FK CASCADE, `prompt_msg_id`, `transaction_id` FK CASCADE, `field` CHECK in `amount|note|date|new_category`, `card_msg_id`, `list_page`, `created_at`) with composite primary key `(chat_id, prompt_msg_id)`. Persists the "waiting for user reply" state across bot restarts.

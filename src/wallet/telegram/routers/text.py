@@ -102,7 +102,7 @@ async def on_free_voice(
     try:
         transcript = await transcriber.transcribe(audio, mime="audio/ogg")
     except AIRateLimited:
-        await message.reply("Whisper занят. Попробуй через минуту или напиши текстом.")
+        await message.reply("Сервис распознавания занят. Попробуй через минуту или напиши текстом.")
         return
     except (AIBadResponse, AIProviderError):
         logger.exception("whisper failed chat=%s", chat_record.id)
@@ -157,7 +157,7 @@ async def on_free_photo(
     try:
         result = await receipt_parser.parse(image, "image/jpeg", ctx)
     except AIRateLimited:
-        await message.reply("Gemini занят. Попробуй через минуту.")
+        await message.reply("Сервис распознавания занят. Попробуй через минуту.")
         return
     except (AIBadResponse, AIProviderError):
         logger.exception("receipt parser failed chat=%s", chat_record.id)
@@ -592,7 +592,7 @@ async def _run_intake_pipeline(
     try:
         result = await extractor.extract(text, ctx)
     except AIRateLimited:
-        await message.reply("AI-провайдер занят. Попробуй через минуту.")
+        await message.reply("Сервис распознавания занят. Попробуй через минуту.")
         return
     except (AIBadResponse, AIProviderError):
         logger.exception("AI provider failed for chat=%s", chat_record.id)
