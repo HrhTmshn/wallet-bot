@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-TransactionKind = Literal["income", "expense", "saving"]
+TransactionKind = Literal["income", "expense", "saving", "withdrawal"]
 
 
 class CategoryHint(BaseModel):

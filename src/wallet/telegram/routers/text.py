@@ -35,6 +35,7 @@ _KIND_LABELS = {
     "income": "💰 Доход",
     "expense": "💸 Расход",
     "saving": "🐷 Накопление",
+    "withdrawal": "💵 Возврат",
 }
 
 MAX_INPUT_CHARS = 500
@@ -757,6 +758,8 @@ def _build_confirm_keyboard(
             rows.append([
                 InlineKeyboardButton(text=lump_label, callback_data=f"txc:lump:{pid}:{idx}")
             ])
+        if t.kind == "withdrawal":
+            continue  # у возврата из накоплений единственная категория — выбор не нужен
         cat_label = f"📂 «{_short(t)}» → {t.category_name}"
         if len(cat_label) > 60:
             cat_label = cat_label[:58] + "…"

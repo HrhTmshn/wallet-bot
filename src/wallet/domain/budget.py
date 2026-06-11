@@ -17,6 +17,7 @@ class MonthBudget:
     saving_total: float
     expense_total: float
     lump_total: float = 0.0
+    withdrawal_total: float = 0.0
     wallet_balance: float = 0.0
     savings_balance: float = 0.0
     max_daily_plan: float | None = None
@@ -72,7 +73,9 @@ def build_cycle_budget(
         wallet.get("income", 0.0)
         - wallet.get("saving", 0.0)
         - wallet.get("expense", 0.0)
+        + wallet.get("withdrawal", 0.0)
     )
+    savings_balance = wallet.get("saving", 0.0) - wallet.get("withdrawal", 0.0)
     return MonthBudget(
         period_start_utc=start_utc,
         period_end_utc=end_utc,
@@ -80,8 +83,9 @@ def build_cycle_budget(
         saving_total=totals.get("saving", 0.0),
         expense_total=totals.get("expense", 0.0),
         lump_total=lump_total,
+        withdrawal_total=totals.get("withdrawal", 0.0),
         wallet_balance=wallet_balance,
-        savings_balance=wallet.get("saving", 0.0),
+        savings_balance=savings_balance,
         max_daily_plan=max_daily_plan,
     )
 

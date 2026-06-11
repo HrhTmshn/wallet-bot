@@ -22,6 +22,7 @@ _KIND_LABELS = {
     "income": "💰 Доходы",
     "expense": "💸 Расходы",
     "saving": "🐷 Накопления",
+    "withdrawal": "💵 Возвраты",
 }
 
 
@@ -242,7 +243,7 @@ def _render_period_overview(
         totals[kind] = totals.get(kind, 0.0) + amount
 
     lines = [header]
-    for kind in ("income", "expense", "saving"):
+    for kind in ("income", "expense", "saving", "withdrawal"):
         if kind not in grouped:
             continue
         lines.append("")

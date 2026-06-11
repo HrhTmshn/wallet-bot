@@ -4,7 +4,7 @@ from typing import Literal
 
 ChatKind = Literal["private", "group", "supergroup", "channel"]
 ChatStatus = Literal["pending", "active", "blocked"]
-TransactionKind = Literal["income", "expense", "saving"]
+TransactionKind = Literal["income", "expense", "saving", "withdrawal"]
 TransactionSource = Literal["text", "voice", "receipt", "manual"]
 
 

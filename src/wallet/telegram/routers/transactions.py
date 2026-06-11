@@ -14,6 +14,7 @@ from wallet.domain.budget import check_today_spend
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, transaction_repo
+from wallet.storage.seed import ensure_withdrawal_category
 from wallet.telegram.states import AddTransaction
 
 logger = get_logger("router.transactions")
@@ -24,6 +25,7 @@ _KIND_LABELS = {
     "income": "💰 Доход",
     "expense": "💸 Расход",
     "saving": "🐷 Накопление",
+    "withdrawal": "💵 Возврат",
 }
 
 _CANCEL_BUTTON = [InlineKeyboardButton(text="❌ Отмена", callback_data="addno")]
@@ -69,6 +71,22 @@ async def on_kind_picked(
         return
 
     data = await state.get_data()
+
+    if kind == "withdrawal":
+        cat = ensure_withdrawal_category(conn, data["chat_db_id"])
+        await state.update_data(
+            kind=kind, category_id=cat.id, category_name=cat.name
+        )
+        await state.set_state(AddTransaction.waiting_amount)
+        if callback.message is not None:
+            await callback.message.edit_text(
+                f"{_KIND_LABELS[kind]} → {cat.name}\n\n"
+                f"Введи сумму (например: 5000 или 5000.50).",
+                reply_markup=None,
+            )
+        await callback.answer()
+        return
+
     cats = category_repo.list_for_chat(conn, data["chat_db_id"], kind=kind)
     if not cats:
         if callback.message is not None:

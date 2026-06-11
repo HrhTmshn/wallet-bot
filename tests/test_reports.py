@@ -116,14 +116,15 @@ def test_aggregate_by_category_filters_by_kind(conn, chat):
     assert rows == [("Еда", "expense", 200.0)]
 
 
-def _budget(income=0, saving=0, expense=0, lump=0, max_daily_plan=None):
+def _budget(income=0, saving=0, expense=0, lump=0, withdrawal=0, max_daily_plan=None):
     return MonthBudget(
         period_start_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
         period_end_utc=datetime(2026, 7, 1, tzinfo=timezone.utc),
         income_total=income, saving_total=saving, expense_total=expense,
         lump_total=lump,
-        wallet_balance=income - saving - expense,
-        savings_balance=saving,
+        withdrawal_total=withdrawal,
+        wallet_balance=income - saving - expense + withdrawal,
+        savings_balance=saving - withdrawal,
         max_daily_plan=max_daily_plan,
     )
 
@@ -191,6 +192,12 @@ def test_budget_available_for_daily_subtracts_lump():
     assert b.available_for_daily == 12000.0
 
 
+def test_budget_withdrawal_moves_savings_back_to_wallet():
+    b = _budget(income=10000, saving=4000, withdrawal=1500)
+    assert b.wallet_balance == 7500.0   # 10000 - 4000 + 1500
+    assert b.savings_balance == 2500.0  # 4000 - 1500
+
+
 def test_build_cycle_budget_pulls_lump_total_from_db(conn, chat, monkeypatch):
     from wallet.domain import budget as budget_mod
     food, _, salary, _ = _make_categories(conn, chat)
@@ -245,6 +252,31 @@ def test_build_cycle_budget_reads_from_db(conn, chat, monkeypatch):
     assert b.remaining == 14500.0
     assert b.wallet_balance == 14500.0
     assert b.savings_balance == 7000.0
+
+
+def test_build_cycle_budget_withdrawal_moves_money(conn, chat, monkeypatch):
+    from wallet.domain import budget as budget_mod
+    _, _, salary, savings = _make_categories(conn, chat)
+    wd = category_repo.create(conn, chat, "Возврат из накоплений", "withdrawal")
+    monkeypatch.setattr(
+        budget_mod, "cycle_bounds_utc",
+        lambda tz, pay_day: (
+            datetime(2026, 6, 1, tzinfo=timezone.utc),
+            datetime(2026, 7, 1, tzinfo=timezone.utc),
+        ),
+    )
+    when = datetime(2026, 6, 10, tzinfo=timezone.utc)
+    transaction_repo.create(conn, chat_id=chat, category_id=salary.id,
+                            amount=10000, kind="income", source="manual", occurred_at=when)
+    transaction_repo.create(conn, chat_id=chat, category_id=savings.id,
+                            amount=4000, kind="saving", source="manual", occurred_at=when)
+    transaction_repo.create(conn, chat_id=chat, category_id=wd.id,
+                            amount=1500, kind="withdrawal", source="manual", occurred_at=when)
+
+    b = build_cycle_budget(conn, chat, "Europe/Kyiv", None)
+    assert b.wallet_balance == 7500.0   # 10000 - 4000 + 1500
+    assert b.savings_balance == 2500.0  # 4000 - 1500
+    assert b.withdrawal_total == 1500.0
 
 
 def test_set_pay_day_persists(conn, chat):

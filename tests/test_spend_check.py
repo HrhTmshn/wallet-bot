@@ -205,3 +205,15 @@ def test_max_daily_plan_above_target_has_no_effect(conn, chat):
         conn, chat, "Europe/Kyiv", None, new_amount=0, ref=NOW_REF, max_daily_plan=5000
     )
     assert check.target_day == pytest.approx(25000 / DAYS_REMAINING)
+
+
+def test_withdrawal_raises_target(conn, chat):
+    # Возврат из накоплений возвращает деньги в кошелёк → дневной таргет растёт.
+    _seed_income(conn, chat, 10000)
+    cat = category_repo.create(conn, chat, "Возврат из накоплений", "withdrawal")
+    transaction_repo.create(
+        conn, chat_id=chat, category_id=cat.id, amount=2000,
+        kind="withdrawal", source="manual", occurred_at=IN_PERIOD,
+    )
+    check = check_today_spend(conn, chat, "Europe/Kyiv", None, new_amount=0, ref=NOW_REF)
+    assert check.target_day == pytest.approx(12000 / DAYS_REMAINING)

@@ -1,5 +1,24 @@
 # Changelog
 
+## [v_0.16.0] - 2026-06-11
+### Added
+- New transaction kind `"withdrawal"` ("возврат из накоплений") — the mirror of `saving`. A withdrawal moves money from the savings jar back to the spendable wallet without changing total wealth: `wallet += amount`, `savings −= amount`. Added to `TransactionKind` Literal in both `domain/models.py` and `ai/schemas.py` (the Pydantic `ParsedTransaction.kind` and Gemini `response_schema` pick it up automatically; Groq self-corrects via its existing retry-on-validation-error path). No DB migration: `kind` is a free `TEXT` column with no CHECK constraint.
+- `domain/budget.py` — `build_cycle_budget` formula updated: `wallet_balance = Σincome − Σsaving − Σexpense + Σwithdrawal`, `savings_balance = Σsaving − Σwithdrawal`. New cycle-scoped field `MonthBudget.withdrawal_total` for reports.
+- `storage/seed.py` — new default category `("Возврат из накоплений", "withdrawal")` + `WITHDRAWAL_CATEGORY_NAME` constant + `ensure_withdrawal_category(conn, chat_id)` (get-or-create). Existing chats get the category via the startup `_backfill_seed_categories` (idempotent `seed_categories_for_chat`), so no manual step.
+- `telegram/routers/transactions.py` — `/add` shows a "💵 Возврат" kind button (auto from `_KIND_LABELS`); picking it skips the category step entirely (withdrawal has exactly one logical category — ensured via `ensure_withdrawal_category`) and goes straight to amount.
+- `ai/prompts.py` — compact prompt teaching (≈70 tokens): `withdrawal` added to the JSON schema line and the kind rule (`вернуть/снять/забрать из накоплений`), one worked example, and the is_lump rule now says income/saving/withdrawal are always `false`. AI maps these to `category_name="Возврат из накоплений"`. No second AI call — token budget unaffected.
+- 3 new tests: `test_budget_withdrawal_moves_savings_back_to_wallet`, `test_build_cycle_budget_withdrawal_moves_money`, `test_withdrawal_raises_target`. 144 → 147.
+
+### Changed
+- `withdrawal` added to every kind label/emoji map and kind-selection keyboard: `text.py`/`transactions.py`/`reports.py` `_KIND_LABELS`, `tx_edit.py` `_KIND_EMOJI`/`_KIND_LABEL`/`_KIND_FULL` + the `_kind_menu_kb` tuple, and the `_render_period_overview` grouping tuple (so `/month` shows a "💵 Возвраты" section). `_render_budget_block` "🐷 Накоплено" line is automatically correct because `savings_balance` now nets withdrawals.
+- `telegram/routers/text.py` `_build_confirm_keyboard` — the per-item "📂 категория" button is no longer shown for `withdrawal` items in the AI preview (a withdrawal has a single fixed category, so the picker was pointless).
+
+### Why this release
+First of the "money conservation" group. After v_0.15.0 made savings subtract from the spendable wallet permanently, there was no way to move money back out of the savings jar except deleting history. `withdrawal` is the release valve: e.g. saving toward a goal, then "верни 70000 из накоплений" → "расход 70000 путёвка", with full audit trail and nothing deleted. Shipped on its own (split from the non-negativity validation that follows) for clean rollback and smoke testing.
+
+### Known limitations
+- No non-negativity validation yet: a withdrawal larger than the accumulated savings drives `savings_balance` negative (and `/add` does not block it). This is the very next release (block the confirm button when a transaction would push wallet or savings below zero). Until then withdrawals assume the user withdraws no more than is saved.
+
 ## [v_0.15.0] - 2026-06-11
 ### Added
 - `storage/transaction_repo.py` — `sum_by_kind_all(conn, chat_id)`: sums transaction amounts grouped by kind over the chat's **entire history**, no date predicate. Mirror of `sum_by_kind` minus the `occurred_at` filter.

@@ -18,7 +18,17 @@ DEFAULT_CATEGORIES: list[tuple[str, TransactionKind]] = [
     ("Семейный котёл", "expense"),
     ("Прочее", "expense"),
     ("Накопления", "saving"),
+    ("Возврат из накоплений", "withdrawal"),
 ]
+
+WITHDRAWAL_CATEGORY_NAME = "Возврат из накоплений"
+
+
+def ensure_withdrawal_category(conn: sqlite3.Connection, chat_id: int):
+    existing = category_repo.get_by_name(conn, chat_id, WITHDRAWAL_CATEGORY_NAME)
+    if existing is not None:
+        return existing
+    return category_repo.create(conn, chat_id, WITHDRAWAL_CATEGORY_NAME, "withdrawal")
 
 
 def seed_categories_for_chat(conn: sqlite3.Connection, chat_id: int) -> int:

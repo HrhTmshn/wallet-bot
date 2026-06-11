@@ -30,12 +30,16 @@ router = Router(name="tx_edit")
 
 PAGE_SIZE = 10
 
-_KIND_EMOJI = {"income": "💰", "expense": "💸", "saving": "💼"}
-_KIND_LABEL = {"income": "Доход", "expense": "Расход", "saving": "Накопление"}
+_KIND_EMOJI = {"income": "💰", "expense": "💸", "saving": "💼", "withdrawal": "💵"}
+_KIND_LABEL = {
+    "income": "Доход", "expense": "Расход",
+    "saving": "Накопление", "withdrawal": "Возврат",
+}
 _KIND_FULL = {
     "income": "💰 Доход",
     "expense": "💸 Расход",
     "saving": "💼 Накопление",
+    "withdrawal": "💵 Возврат",
 }
 _CURRENCY_SHORT = {"UAH": "₴", "USD": "$", "EUR": "€"}
 _WEEKDAY_RU = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
@@ -528,7 +532,7 @@ def _category_picker_kb(
 def _kind_menu_kb(tx: Transaction, page: int) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     row: list[InlineKeyboardButton] = []
-    for k in ("expense", "income", "saving"):
+    for k in ("expense", "income", "saving", "withdrawal"):
         marker = "✓ " if k == tx.kind else ""
         row.append(InlineKeyboardButton(
             text=f"{marker}{_KIND_FULL[k]}",
