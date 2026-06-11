@@ -34,7 +34,8 @@ async def cmd_day(message: Message, conn: sqlite3.Connection, chat_record: Chat)
         header=f"📅 Сегодня, {today_local.strftime('%d.%m.%Y')}",
     )
     position = today_position(
-        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        max_daily_plan=chat_record.max_daily_plan,
     )
     today_block = _render_today_block(position, chat_record.currency)
     if today_block:
@@ -60,7 +61,8 @@ async def cmd_month(message: Message, conn: sqlite3.Connection, chat_record: Cha
     header = _cycle_header(chat_record, start, end, prefix="🗓")
     text = _render_period_overview(conn, chat_record, start, end, header)
     budget = build_cycle_budget(
-        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        max_daily_plan=chat_record.max_daily_plan,
     )
     text += "\n\n" + _render_budget_block(budget, chat_record.currency)
     await message.answer(text)
@@ -69,14 +71,16 @@ async def cmd_month(message: Message, conn: sqlite3.Connection, chat_record: Cha
 @router.message(Command("balance"))
 async def cmd_balance(message: Message, conn: sqlite3.Connection, chat_record: Chat) -> None:
     budget = build_cycle_budget(
-        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        max_daily_plan=chat_record.max_daily_plan,
     )
     header = _cycle_header(
         chat_record, budget.period_start_utc, budget.period_end_utc, prefix="💼 Баланс"
     )
     body = _render_budget_block(budget, chat_record.currency)
     position = today_position(
-        conn, chat_record.id, chat_record.timezone, chat_record.pay_day
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        max_daily_plan=chat_record.max_daily_plan,
     )
     today_block = _render_today_block(position, chat_record.currency)
     parts = [f"{header}\n\n{body}"]
@@ -137,6 +141,51 @@ async def cmd_setpayday(
         f"Pay day = {value} число.\n"
         f"Текущий цикл: {start_local.strftime('%d.%m.%Y')} — "
         f"{end_local.strftime('%d.%m.%Y')} (exclusive)."
+    )
+
+
+@router.message(Command("maxplan"))
+async def cmd_maxplan(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    arg = (command.args or "").strip().lower().replace(",", ".")
+    if not arg:
+        current = chat_record.max_daily_plan
+        if current is None:
+            await message.answer(
+                "Потолок дневного плана не задан → план = остаток бюджета / дней до конца цикла.\n\n"
+                "Установить: /maxplan <сумма>\n"
+                "Снять:      /maxplan off"
+            )
+        else:
+            await message.answer(
+                f"Потолок дневного плана = {current:.2f} {chat_record.currency}.\n"
+                "Если расчётный план выше — показываю потолок.\n\n"
+                "Изменить: /maxplan <сумма> или /maxplan off"
+            )
+        return
+
+    if arg == "off":
+        chat_repo.set_max_daily_plan(conn, chat_record.id, None)
+        await message.answer("Потолок дневного плана снят.")
+        return
+
+    try:
+        value = float(arg)
+    except ValueError:
+        await message.answer("Не похоже на число. Используй /maxplan <сумма> или /maxplan off.")
+        return
+    if value <= 0:
+        await message.answer("Сумма должна быть больше нуля.")
+        return
+
+    chat_repo.set_max_daily_plan(conn, chat_record.id, value)
+    await message.answer(
+        f"Потолок дневного плана = {value:.2f} {chat_record.currency}.\n"
+        "Если расчётный план выше — показываю потолок, излишек копится к концу цикла."
     )
 
 
@@ -218,20 +267,24 @@ def _render_today_block(pos: TodayPosition, currency: str) -> str:
 def _render_budget_block(budget, currency: str) -> str:
     days_left = budget.days_remaining()
     daily_spent = budget.expense_total - budget.lump_total
-    remaining = budget.available_for_daily - daily_spent
-    lines = [
-        f"Доход цикла: {budget.income_total:.2f} {currency}",
-        f"Накопления: −{budget.saving_total:.2f} {currency}",
-    ]
-    if budget.lump_total > 0:
-        lines.append(f"Крупные траты: −{budget.lump_total:.2f} {currency}")
-    lines.append(f"Потрачено ежедневных: −{daily_spent:.2f} {currency}")
+    lines = [f"💰 Кошелёк для трат: {budget.wallet_balance:.2f} {currency}"]
+    if budget.savings_balance > 0:
+        lines.append(f"🐷 Накоплено: {budget.savings_balance:.2f} {currency}")
     lines.append("")
-    lines.append(f"Доступно сейчас: {remaining:.2f} {currency}")
+    lines.append("В этом цикле:")
+    lines.append(f"• Доход: +{budget.income_total:.2f} {currency}")
+    if budget.saving_total > 0:
+        lines.append(f"• В накопления: −{budget.saving_total:.2f} {currency}")
+    if budget.lump_total > 0:
+        lines.append(f"• Крупные траты: −{budget.lump_total:.2f} {currency}")
+    lines.append(f"• Потрачено ежедневных: −{daily_spent:.2f} {currency}")
+    lines.append("")
     if days_left > 0:
-        lines.append(
-            f"На день: {budget.remaining_per_day():.2f} {currency} × {days_left} дн."
-        )
+        line = f"На день: {budget.remaining_per_day():.2f} {currency} × {days_left} дн."
+        raw = max(0.0, budget.wallet_balance) / days_left
+        if budget.max_daily_plan is not None and raw > budget.max_daily_plan + 1e-9:
+            line += f"\n(ограничено лимитом {budget.max_daily_plan:.2f} {currency})"
+        lines.append(line)
     else:
         lines.append("Цикл завершён.")
     return "\n".join(lines)

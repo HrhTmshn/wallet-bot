@@ -17,6 +17,9 @@ class MonthBudget:
     saving_total: float
     expense_total: float
     lump_total: float = 0.0
+    wallet_balance: float = 0.0
+    savings_balance: float = 0.0
+    max_daily_plan: float | None = None
 
     @property
     def available(self) -> float:
@@ -47,7 +50,10 @@ class MonthBudget:
         days_left = self.days_remaining(ref)
         if days_left == 0:
             return 0.0
-        return max(0.0, self.remaining) / days_left
+        plan = max(0.0, self.wallet_balance) / days_left
+        if self.max_daily_plan is not None:
+            plan = min(plan, self.max_daily_plan)
+        return plan
 
 
 def build_cycle_budget(
@@ -55,10 +61,18 @@ def build_cycle_budget(
     chat_id: int,
     tz_name: str,
     pay_day: int | None,
+    *,
+    max_daily_plan: float | None = None,
 ) -> MonthBudget:
     start_utc, end_utc = cycle_bounds_utc(tz_name, pay_day)
     totals = transaction_repo.sum_by_kind(conn, chat_id, start_utc, end_utc)
     lump_total = transaction_repo.sum_lump_in_period(conn, chat_id, start_utc, end_utc)
+    wallet = transaction_repo.sum_by_kind_all(conn, chat_id)
+    wallet_balance = (
+        wallet.get("income", 0.0)
+        - wallet.get("saving", 0.0)
+        - wallet.get("expense", 0.0)
+    )
     return MonthBudget(
         period_start_utc=start_utc,
         period_end_utc=end_utc,
@@ -66,6 +80,9 @@ def build_cycle_budget(
         saving_total=totals.get("saving", 0.0),
         expense_total=totals.get("expense", 0.0),
         lump_total=lump_total,
+        wallet_balance=wallet_balance,
+        savings_balance=wallet.get("saving", 0.0),
+        max_daily_plan=max_daily_plan,
     )
 
 
@@ -92,12 +109,15 @@ def today_position(
     tz_name: str,
     pay_day: int | None,
     ref: datetime | None = None,
+    max_daily_plan: float | None = None,
 ) -> TodayPosition:
     today_start, today_end = today_bounds_utc(tz_name)
     today_spent = transaction_repo.sum_today_non_lump(
         conn, chat_id, today_start, today_end
     )
-    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).remaining_per_day(ref)
+    target = build_cycle_budget(
+        conn, chat_id, tz_name, pay_day, max_daily_plan=max_daily_plan
+    ).remaining_per_day(ref)
     return TodayPosition(
         today_spent=today_spent,
         target_day=target,
@@ -114,6 +134,7 @@ def check_today_spend(
     *,
     new_amount: float,
     ref: datetime | None = None,
+    max_daily_plan: float | None = None,
 ) -> SpendCheck:
     today_start, today_end = today_bounds_utc(tz_name)
     today_spent = transaction_repo.sum_today_non_lump(
@@ -121,7 +142,9 @@ def check_today_spend(
     )
     today_after = today_spent + new_amount
 
-    target = build_cycle_budget(conn, chat_id, tz_name, pay_day).remaining_per_day(ref)
+    target = build_cycle_budget(
+        conn, chat_id, tz_name, pay_day, max_daily_plan=max_daily_plan
+    ).remaining_per_day(ref)
     over = target > 0 and today_after > target
     by = max(0.0, today_after - target) if over else 0.0
     return SpendCheck(

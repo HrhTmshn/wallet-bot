@@ -116,12 +116,15 @@ def test_aggregate_by_category_filters_by_kind(conn, chat):
     assert rows == [("Еда", "expense", 200.0)]
 
 
-def _budget(income=0, saving=0, expense=0, lump=0):
+def _budget(income=0, saving=0, expense=0, lump=0, max_daily_plan=None):
     return MonthBudget(
         period_start_utc=datetime(2026, 6, 1, tzinfo=timezone.utc),
         period_end_utc=datetime(2026, 7, 1, tzinfo=timezone.utc),
         income_total=income, saving_total=saving, expense_total=expense,
         lump_total=lump,
+        wallet_balance=income - saving - expense,
+        savings_balance=saving,
+        max_daily_plan=max_daily_plan,
     )
 
 
@@ -165,6 +168,24 @@ def test_budget_remaining_per_day_after_period_is_zero():
     assert b.remaining_per_day(ref=ref) == 0.0
 
 
+def test_budget_remaining_per_day_uses_wallet_balance():
+    b = _budget(income=22000, saving=7000, expense=5000)  # wallet 10000
+    ref = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    assert b.remaining_per_day(ref=ref) == pytest.approx(10000 / 30)
+
+
+def test_budget_max_daily_plan_caps_per_day():
+    b = _budget(income=30000, max_daily_plan=500)  # raw 30000/30 = 1000
+    ref = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    assert b.remaining_per_day(ref=ref) == pytest.approx(500.0)
+
+
+def test_budget_max_daily_plan_above_has_no_effect():
+    b = _budget(income=30000, max_daily_plan=5000)
+    ref = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    assert b.remaining_per_day(ref=ref) == pytest.approx(1000.0)
+
+
 def test_budget_available_for_daily_subtracts_lump():
     b = _budget(income=22000, saving=7000, lump=3000)
     assert b.available_for_daily == 12000.0
@@ -195,6 +216,7 @@ def test_build_cycle_budget_pulls_lump_total_from_db(conn, chat, monkeypatch):
     assert b.expense_total == 3400.0
     assert b.lump_total == 3000.0
     assert b.available_for_daily == 12000.0
+    assert b.wallet_balance == 11600.0
 
 
 def test_build_cycle_budget_reads_from_db(conn, chat, monkeypatch):
@@ -221,6 +243,8 @@ def test_build_cycle_budget_reads_from_db(conn, chat, monkeypatch):
     assert b.expense_total == 500.0
     assert b.available == 15000.0
     assert b.remaining == 14500.0
+    assert b.wallet_balance == 14500.0
+    assert b.savings_balance == 7000.0
 
 
 def test_set_pay_day_persists(conn, chat):
@@ -232,6 +256,17 @@ def test_set_pay_day_persists(conn, chat):
     chat_repo.set_pay_day(conn, chat, None)
     refreshed = chat_repo.get_by_tg_id(conn, 1001)
     assert refreshed.pay_day is None
+
+
+def test_set_max_daily_plan_persists(conn, chat):
+    chat_repo.set_max_daily_plan(conn, chat, 800)
+    refreshed = chat_repo.get_by_tg_id(conn, 1001)
+    assert refreshed is not None
+    assert refreshed.max_daily_plan == 800.0
+
+    chat_repo.set_max_daily_plan(conn, chat, None)
+    refreshed = chat_repo.get_by_tg_id(conn, 1001)
+    assert refreshed.max_daily_plan is None
 
 
 def test_cycle_bounds_falls_back_to_month_when_pay_day_none():

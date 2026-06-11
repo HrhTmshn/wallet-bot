@@ -729,7 +729,8 @@ def _compute_warning(
     if expense_daily <= 0:
         return None
     check = check_today_spend(
-        conn, chat.id, chat.timezone, chat.pay_day, new_amount=expense_daily
+        conn, chat.id, chat.timezone, chat.pay_day, new_amount=expense_daily,
+        max_daily_plan=chat.max_daily_plan,
     )
     if not check.over:
         return None

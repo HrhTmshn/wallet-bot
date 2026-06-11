@@ -199,6 +199,17 @@ def sum_by_kind(
     return {row["kind"]: float(row["total"]) for row in rows}
 
 
+def sum_by_kind_all(conn: sqlite3.Connection, chat_id: int) -> dict[str, float]:
+    rows = conn.execute(
+        """SELECT kind, COALESCE(SUM(amount), 0) AS total
+           FROM transactions
+           WHERE chat_id = ?
+           GROUP BY kind""",
+        (chat_id,),
+    ).fetchall()
+    return {row["kind"]: float(row["total"]) for row in rows}
+
+
 def aggregate_by_category(
     conn: sqlite3.Connection,
     chat_id: int,

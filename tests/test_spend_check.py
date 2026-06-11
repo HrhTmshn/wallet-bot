@@ -174,3 +174,34 @@ def test_today_position_no_target_means_not_over(conn, chat):
     pos = today_position(conn, chat, "Europe/Kyiv", None, ref=NOW_REF)
     assert pos.target_day == 0.0
     assert pos.over is False
+
+
+PREV_CYCLE = datetime(2026, 5, 15, 12, 0, tzinfo=timezone.utc)
+
+
+def test_prior_cycle_balance_carries_into_target(conn, chat):
+    # Income logged in the previous cycle (outside CYCLE_START..CYCLE_END).
+    # Perpetual wallet includes it; cycle-scoped income would be 0.
+    cat = category_repo.create(conn, chat, "Зарплата", "income")
+    transaction_repo.create(
+        conn, chat_id=chat, category_id=cat.id, amount=10000,
+        kind="income", source="manual", occurred_at=PREV_CYCLE,
+    )
+    check = check_today_spend(conn, chat, "Europe/Kyiv", None, new_amount=0, ref=NOW_REF)
+    assert check.target_day == pytest.approx(10000 / DAYS_REMAINING)
+
+
+def test_max_daily_plan_caps_target(conn, chat):
+    _seed_income(conn, chat, 25000)  # raw target 25000/25 = 1000
+    capped = check_today_spend(
+        conn, chat, "Europe/Kyiv", None, new_amount=0, ref=NOW_REF, max_daily_plan=300
+    )
+    assert capped.target_day == pytest.approx(300.0)
+
+
+def test_max_daily_plan_above_target_has_no_effect(conn, chat):
+    _seed_income(conn, chat, 25000)
+    check = check_today_spend(
+        conn, chat, "Europe/Kyiv", None, new_amount=0, ref=NOW_REF, max_daily_plan=5000
+    )
+    assert check.target_day == pytest.approx(25000 / DAYS_REMAINING)

@@ -223,7 +223,8 @@ def _render_add_confirm(
     ]
     if kind == "expense" and not is_lump:
         check = check_today_spend(
-            conn, chat.id, chat.timezone, chat.pay_day, new_amount=amount
+            conn, chat.id, chat.timezone, chat.pay_day, new_amount=amount,
+            max_daily_plan=chat.max_daily_plan,
         )
         if check.over:
             lines.append("")

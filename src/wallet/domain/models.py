@@ -20,6 +20,7 @@ class Chat:
     created_at: datetime
     approved_at: datetime | None
     pay_day: int | None = None
+    max_daily_plan: float | None = None
 
 
 @dataclass(frozen=True)
