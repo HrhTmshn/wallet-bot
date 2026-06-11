@@ -10,7 +10,11 @@ from aiogram.types import (
     Message,
 )
 
-from wallet.domain.budget import check_today_spend
+from wallet.domain.budget import (
+    ConservationCheck,
+    check_conservation,
+    check_today_spend,
+)
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, transaction_repo
@@ -197,10 +201,18 @@ async def on_toggle_add_lump(
 
 @router.callback_query(AddTransaction.waiting_confirm, F.data == "addok")
 async def on_confirm(
-    callback: CallbackQuery, state: FSMContext, conn: sqlite3.Connection
+    callback: CallbackQuery, state: FSMContext, conn: sqlite3.Connection,
+    chat_record: Chat,
 ) -> None:
     data = await state.get_data()
     is_lump = bool(data.get("is_lump_sum", False))
+    check = check_conservation(
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        [(data["kind"], data["amount"])],
+    )
+    if not check.ok:
+        await callback.answer(_block_line(check, data["currency"]), show_alert=True)
+        return
     tx = transaction_repo.create(
         conn,
         chat_id=data["chat_db_id"],
@@ -251,12 +263,26 @@ def _render_add_confirm(
                 f"После операции будет {check.today_after:.2f}, "
                 f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
             )
-    rows = [[InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")]]
+    conservation = check_conservation(
+        conn, chat.id, chat.timezone, chat.pay_day, [(kind, amount)]
+    )
+    rows = []
+    if conservation.ok:
+        rows.append([InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")])
+    else:
+        lines.append("")
+        lines.append(_block_line(conservation, chat.currency))
     if kind == "expense":
         toggle_label = "🔁 Сделать ежедневной" if is_lump else "🔁 Сделать разовой"
         rows.append([InlineKeyboardButton(text=toggle_label, callback_data="addlump")])
     rows.append(_CANCEL_BUTTON)
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _block_line(check: ConservationCheck, currency: str) -> str:
+    if check.violated == "savings":
+        return f"🚫 Не могу записать: в копилке только {check.savings_base:.2f} {currency}."
+    return f"🚫 Не могу записать: в кошельке только {check.wallet_base:.2f} {currency}."
 
 
 @router.callback_query(F.data == "addno")

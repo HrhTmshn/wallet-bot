@@ -12,6 +12,7 @@ from aiogram.types import (
     Message,
 )
 
+from wallet.domain.budget import check_conservation, max_editable_amount
 from wallet.domain.models import Chat, PendingTxEdit, Transaction
 from wallet.infra.clock import now_utc, to_local
 from wallet.infra.log import get_logger
@@ -168,9 +169,11 @@ async def _act_menu(
     if sub == "date":
         await _safe_edit(callback, _render_card_text(conn, chat, tx), _date_menu_kb(tx, page, chat.timezone))
     elif sub == "amt":
+        cap = max_editable_amount(*_balance_base(conn, chat, tx), tx.kind)
+        extra = f", но не более {cap:.2f} {chat.currency}" if cap is not None else ""
         await _act_request_reply(
             callback, conn, chat, tx_id, page, field="amount",
-            prompt="Ответь на это сообщение новой суммой (например 76 или 76.50).",
+            prompt=f"Ответь на это сообщение новой суммой (например 76 или 76.50{extra}).",
         )
         return
     elif sub == "note":
@@ -253,6 +256,14 @@ async def _act_kind(
     if tx is None:
         await _safe_edit(callback, "Транзакция уже удалена.", _just_back_kb(page))
         await callback.answer()
+        return
+    check = check_conservation(
+        conn, chat.id, chat.timezone, chat.pay_day,
+        [(new_kind, tx.amount)], replace=(tx.kind, tx.amount),
+    )
+    if not check.ok:
+        where = "копилку" if check.violated == "savings" else "кошелёк"
+        await callback.answer(f"Смена вида уведёт {where} в минус — нельзя.", show_alert=True)
         return
     reset_lump = (tx.kind == "expense") != (new_kind == "expense")
     transaction_repo.update_kind(conn, tx.id, chat.id, new_kind, reset_lump=reset_lump)
@@ -615,7 +626,7 @@ async def maybe_handle_tx_edit_reply(
         return True
 
     if edit.field == "amount":
-        await _apply_amount(message, edit, text, conn, chat)
+        await _apply_amount(message, edit, text, conn, chat, tx=tx)
     elif edit.field == "note":
         await _apply_note(message, edit, text, conn, chat)
     elif edit.field == "date":
@@ -628,9 +639,19 @@ async def maybe_handle_tx_edit_reply(
     return True
 
 
+def _balance_base(
+    conn: sqlite3.Connection, chat: Chat, tx: Transaction
+) -> tuple[float, float]:
+    """Кошелёк и копилка без учёта вклада самой tx (для потолка правки)."""
+    check = check_conservation(
+        conn, chat.id, chat.timezone, chat.pay_day, [], replace=(tx.kind, tx.amount)
+    )
+    return check.wallet_base, check.savings_base
+
+
 async def _apply_amount(
     message: Message, edit: PendingTxEdit, text: str,
-    conn: sqlite3.Connection, chat: Chat,
+    conn: sqlite3.Connection, chat: Chat, *, tx: Transaction,
 ) -> None:
     try:
         amount = float(text.strip().replace(",", "."))
@@ -639,6 +660,15 @@ async def _apply_amount(
         return
     if amount <= 0:
         await message.reply("Сумма должна быть больше нуля.")
+        return
+    check = check_conservation(
+        conn, chat.id, chat.timezone, chat.pay_day,
+        [(tx.kind, amount)], replace=(tx.kind, tx.amount),
+    )
+    if not check.ok:
+        cap = max_editable_amount(check.wallet_base, check.savings_base, tx.kind)
+        limit = f" Введи не больше {cap:.2f} {chat.currency}." if cap is not None else ""
+        await message.reply(f"Так нельзя — баланс уйдёт в минус.{limit}")
         return
     transaction_repo.update_amount(conn, edit.transaction_id, chat.id, amount)
     await _finalize_reply(

@@ -21,7 +21,11 @@ from wallet.ai.interfaces import (
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
 from wallet.domain.models import Chat, PendingExtraction, TransactionSource
-from wallet.domain.budget import check_today_spend
+from wallet.domain.budget import (
+    ConservationCheck,
+    check_conservation,
+    check_today_spend,
+)
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, pending_repo, transaction_repo
@@ -453,15 +457,31 @@ async def on_confirm_ok(
         await callback.answer("Ошибка данных", show_alert=True)
         return
 
-    added_by = callback.from_user.id if callback.from_user else None
-    saved: list[tuple[str, float, str, bool, str | None]] = []
+    items: list[ParsedTransaction] = []
     for raw_tx in tx_dicts:
         try:
-            t = ParsedTransaction.model_validate(raw_tx)
+            items.append(ParsedTransaction.model_validate(raw_tx))
         except Exception:
             logger.exception("invalid transaction dict in pending: %r", raw_tx)
             continue
 
+    # Баланс мог измениться между показом превью и тапом (другой pending в том же
+    # чате). Перепроверяем перед коммитом — деньги в минус не уводим.
+    check = check_conservation(
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        [(t.kind, t.amount) for t in items],
+    )
+    if not check.ok:
+        if callback.message is not None:
+            await callback.message.edit_text(
+                _block_msg(check, chat_record.currency), reply_markup=None
+            )
+        await callback.answer("Недостаточно средств", show_alert=True)
+        return
+
+    added_by = callback.from_user.id if callback.from_user else None
+    saved: list[tuple[str, float, str, bool, str | None]] = []
+    for t in items:
         cat = _get_or_create_category(conn, chat_record.id, t)
         if cat is None:
             continue
@@ -716,9 +736,20 @@ def _build_preview_view(
 ) -> tuple[str, InlineKeyboardMarkup]:
     items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
     warning = _compute_warning(items, conn, chat)
-    text = _render_preview_text(items, chat.currency, confidence, warning)
-    kb = _build_confirm_keyboard(items, pid)
+    check = check_conservation(
+        conn, chat.id, chat.timezone, chat.pay_day,
+        [(t.kind, t.amount) for t in items],
+    )
+    block = None if check.ok else _block_msg(check, chat.currency)
+    text = _render_preview_text(items, chat.currency, confidence, warning, block)
+    kb = _build_confirm_keyboard(items, pid, allow_confirm=check.ok)
     return text, kb
+
+
+def _block_msg(check: ConservationCheck, currency: str) -> str:
+    if check.violated == "savings":
+        return f"🚫 Не могу записать: в копилке только {check.savings_base:.2f} {currency}."
+    return f"🚫 Не могу записать: в кошельке только {check.wallet_base:.2f} {currency}."
 
 
 def _compute_warning(
@@ -743,12 +774,17 @@ def _compute_warning(
 
 
 def _build_confirm_keyboard(
-    items: list[ParsedTransaction], pid: int
+    items: list[ParsedTransaction], pid: int, *, allow_confirm: bool = True
 ) -> InlineKeyboardMarkup:
-    rows = [[
-        InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"txc:ok:{pid}"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data=f"txc:no:{pid}"),
-    ]]
+    if allow_confirm:
+        rows = [[
+            InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"txc:ok:{pid}"),
+            InlineKeyboardButton(text="❌ Отмена", callback_data=f"txc:no:{pid}"),
+        ]]
+    else:
+        rows = [[
+            InlineKeyboardButton(text="❌ Отмена", callback_data=f"txc:no:{pid}"),
+        ]]
     for idx, t in enumerate(items):
         if t.kind == "expense":
             if t.is_lump_sum:
@@ -829,6 +865,7 @@ def _render_preview_text(
     currency: str,
     confidence: float,
     warning: str | None = None,
+    block: str | None = None,
 ) -> str:
     lines = ["Распознал, подтверди:\n"]
     total = 0.0
@@ -852,6 +889,9 @@ def _render_preview_text(
     if warning:
         lines.append("")
         lines.append(warning)
+    if block:
+        lines.append("")
+        lines.append(block)
     return "\n".join(lines)
 
 
