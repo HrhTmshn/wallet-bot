@@ -226,6 +226,34 @@ async def cmd_hide(
     await message.answer("Используй /hide on или /hide off.")
 
 
+@router.message(Command("silent"))
+async def cmd_silent(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    arg = (command.args or "").strip().lower()
+    if not arg:
+        state = "включён" if chat_record.silent else "выключен"
+        await message.answer(
+            f"Тихий режим сейчас {state}.\n"
+            "Когда включён — ответы бота приходят без звука.\n\n"
+            "Включить:  /silent on\n"
+            "Выключить: /silent off"
+        )
+        return
+    if arg in ("on", "вкл", "1"):
+        chat_repo.set_silent(conn, chat_record.id, True)
+        await message.answer("Тихий режим включён — ответы без звука.")
+        return
+    if arg in ("off", "выкл", "0"):
+        chat_repo.set_silent(conn, chat_record.id, False)
+        await message.answer("Тихий режим выключен — звук вернулся.")
+        return
+    await message.answer("Используй /silent on или /silent off.")
+
+
 def _cycle_header(chat: Chat, start_utc: datetime, end_utc: datetime, *, prefix: str) -> str:
     if chat.pay_day is None:
         start_local = to_local(start_utc, chat.timezone)

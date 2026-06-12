@@ -1,5 +1,18 @@
 # Changelog
 
+## [v_0.19.0] - 2026-06-12
+### Added
+- `/silent on|off` — per-chat quiet mode. When on, the bot's outgoing messages in that chat arrive without a notification sound (`disable_notification=True`), useful in a shared group chat. Mirrors the `/hide` command shape; `/silent` with no arg shows the current state. Migration `011_chats_silent.sql` adds `silent INTEGER NOT NULL DEFAULT 0` (schema_version → 11); `Chat.silent`, `chat_repo.set_silent`, defensive `_row_to_chat` read. Default off.
+- `telegram/middlewares/silent.py` — `SilentSessionMiddleware`, a `BaseRequestMiddleware` registered on `bot.session`. It sets `disable_notification` once per outgoing API call instead of threading the flag through ~20 send sites: for any send method that has a `disable_notification` field left unset (`None`) and an integer `chat_id`, it looks the chat up and sets the flag to that chat's `silent` value. Methods without the field (`EditMessageText`, `AnswerCallbackQuery`, `GetMe`, …) pass through untouched, so message edits and callback popups are unaffected (Telegram doesn't ring for those anyway).
+
+### Changed
+- Proactive messages always ring, ignoring any `silent` (including the admin's own): the admin "new chat requesting access" DM (`auth_service.dm_admin_request`) and the "access granted" message to a freshly-approved chat (`auth.py`) now pass `disable_notification=False` explicitly, so the middleware leaves them alone. Rationale (user's framing): silent should suppress only replies to the user's own actions, not messages the bot initiates.
+- `common.py` `HELP_TEXT` gains a `/silent` line; the "access-request notifications always ring" detail lives in the admin-only HELP section (`admin.py` `_ADMIN_EXTRA`), not in the line every user sees.
+- 7 new tests in `test_silent.py` (migration v11, `set_silent` persistence + default, middleware mutes a silent chat / keeps sound for non-silent / unknown chat / does not override an explicit `False` / ignores methods without the field). 177 → 184.
+
+### Why this release
+Second of the "display modes" group (after spoilers; next: hide-savings). Requested so the bot is "less naggy" in a group chat shared with family — when one member records something, the other was getting double notifications (from the person and from the bot). The session-middleware approach keeps the change to one place rather than every send call.
+
 ## [v_0.18.0] - 2026-06-12
 ### Added
 - `/hide on|off` — per-chat spoiler mode. When on, every displayed money amount is wrapped in a Telegram `<tg-spoiler>…</tg-spoiler>` tag (hidden until tapped), like Monobank/Privat24 hidden balances. Mirrors the `/maxplan` command shape; `/hide` with no arg shows the current state. Migration `010_chats_hide_amounts.sql` adds `hide_amounts INTEGER NOT NULL DEFAULT 0` (schema_version → 10, auto-discovered); `Chat.hide_amounts`, `chat_repo.set_hide_amounts`, defensive `_row_to_chat` read. Default off — existing chats are unaffected until they opt in.

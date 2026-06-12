@@ -22,6 +22,7 @@ class Chat:
     pay_day: int | None = None
     max_daily_plan: float | None = None
     hide_amounts: bool = False
+    silent: bool = False
 
 
 @dataclass(frozen=True)

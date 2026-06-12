@@ -55,6 +55,9 @@ async def dm_admin_request(
     text = access_request_text(chat, tg_user)
     kb = access_request_keyboard(chat.telegram_chat_id)
     try:
-        await bot.send_message(admin_id, text, reply_markup=kb, parse_mode="HTML")
+        await bot.send_message(
+            admin_id, text, reply_markup=kb, parse_mode="HTML",
+            disable_notification=False,
+        )
     except Exception:
         logger.exception("failed to DM admin about chat %s", chat.telegram_chat_id)

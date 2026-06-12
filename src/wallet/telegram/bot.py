@@ -7,6 +7,7 @@ from wallet.ai.interfaces import IntentExtractor, ReceiptParser, TranscriptionPr
 from wallet.config import Config
 from wallet.infra.log import get_logger
 from wallet.telegram.middlewares.auth import AuthMiddleware
+from wallet.telegram.middlewares.silent import SilentSessionMiddleware
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import common as common_router
@@ -33,6 +34,7 @@ class WalletBot:
         self.transcriber = transcriber
         self.receipt_parser = receipt_parser
         self.bot = Bot(token=cfg.telegram_bot_token)
+        self.bot.session.middleware(SilentSessionMiddleware(conn))
         self.dp = Dispatcher()
         self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
         self.dp.include_router(admin_router.build_router(cfg.telegram_admin_id))

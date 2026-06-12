@@ -42,7 +42,9 @@ async def on_auth_action(
         if inserted:
             logger.info("seeded %d default categories for chat_id=%s", inserted, target_chat_id)
         try:
-            await bot.send_message(target_chat_id, START_TEXT)
+            await bot.send_message(
+                target_chat_id, START_TEXT, disable_notification=False
+            )
         except Exception:
             logger.exception("failed to notify approved chat %s", target_chat_id)
         suffix = "✅ approved"
