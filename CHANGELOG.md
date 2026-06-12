@@ -1,5 +1,23 @@
 # Changelog
 
+## [v_0.18.0] - 2026-06-12
+### Added
+- `/hide on|off` — per-chat spoiler mode. When on, every displayed money amount is wrapped in a Telegram `<tg-spoiler>…</tg-spoiler>` tag (hidden until tapped), like Monobank/Privat24 hidden balances. Mirrors the `/maxplan` command shape; `/hide` with no arg shows the current state. Migration `010_chats_hide_amounts.sql` adds `hide_amounts INTEGER NOT NULL DEFAULT 0` (schema_version → 10, auto-discovered); `Chat.hide_amounts`, `chat_repo.set_hide_amounts`, defensive `_row_to_chat` read. Default off — existing chats are unaffected until they opt in.
+- `telegram/format.py` — two helpers reused across routers: `hide_money(token, hide)` wraps an already-formatted money token in a spoiler when `hide` is set, and `esc(s)` = `html.escape` for dynamic text.
+
+### Changed
+- Money-rendering messages now always go out with `parse_mode="HTML"` (previously plain text), and all user-controlled text inside them — category names, transaction notes, voice transcripts — is HTML-escaped via `esc()` so stray `<`, `>`, `&` cannot break rendering. The spoiler wrap is applied only when the chat has `hide_amounts` set; with it off, HTML output is visually identical to the old plain text. Touched render helpers and their sends in `reports.py` (`/day /week /month /balance`, `/maxplan`), `text.py` (AI/voice/receipt preview, daily-spend warning, category picker, non-negativity block, confirm summary), `transactions.py` (`/add` confirm + success), and `tx_edit.py` (transaction cards via the `_safe_edit` funnel, card refresh, edit confirmations). The approach is per-message rather than a global default `parse_mode`, to keep the blast radius to messages that actually show money.
+- `/transactions` list — amounts live on inline-button labels, which Telegram does not parse as HTML, so they cannot be spoilered. When `hide_amounts` is on, the amount on each list button is masked as `•••` instead; the real figure is revealed by opening the (spoilered) card. Alert popups (`callback.answer(show_alert=True)`) are also plain text, so non-negativity blocks omit the numeric figure when hiding is on rather than leaking it.
+- `common.py` `HELP_TEXT` gains a `/hide` line in the chat-settings section.
+- 9 new tests in `test_spoiler.py` (migration reaches v10, `set_hide_amounts` persistence + default, `hide_money`/`esc`, budget-block spoiler wrap, `_render_row` masking, preview escaping). 168 → 177.
+
+### Why this release
+First of the "display modes" group (next: `/silent`, then a hide-savings toggle). Requested for privacy in public — the user's framing was "like Monobank/Privat24, so people next to me on the bus can't see how much I earn". Spoilers require HTML, and the app had no global `parse_mode`, so the bulk of the work was converting money messages to HTML safely (escaping every dynamic field) rather than the toggle itself.
+
+### Known limitations
+- Inline-button amounts can't be spoilered (Telegram limitation); the `/transactions` list masks them as `•••` instead, which is privacy-equivalent but not a reveal-on-tap spoiler.
+- The amount-edit "…но не более X" hint and block alerts drop the figure entirely when hiding is on (plain-text contexts can't render a spoiler).
+
 ## [v_0.17.0] - 2026-06-11
 ### Added
 - `domain/budget.py` — non-negativity validation layer (pure arithmetic over the perpetual balances `build_cycle_budget` already computes, no DB changes). `kind_delta(kind, amount)` returns how an operation moves `(wallet, savings)`: income `(+a, 0)`, expense `(−a, 0)`, saving `(−a, +a)`, withdrawal `(+a, −a)`. `check_conservation(conn, chat_id, tz, pay_day, items, *, replace=None)` projects the balances after a batch of `(kind, amount)` items and returns a `ConservationCheck` (`ok`, `wallet_after`, `savings_after`, `violated` ∈ {`"wallet"`, `"savings"`, `None`}, `wallet_base`, `savings_base`); `replace=(old_kind, old_amount)` removes an edited transaction's prior contribution first. `max_editable_amount(base_wallet, base_savings, kind)` gives the upper bound for an edit (expense/saving → wallet, withdrawal → savings, income → `None`). `_NEG_EPS = 0.005` guards against float noise.

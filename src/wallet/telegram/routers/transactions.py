@@ -19,6 +19,7 @@ from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, transaction_repo
 from wallet.storage.seed import ensure_withdrawal_category
+from wallet.telegram.format import esc, hide_money
 from wallet.telegram.states import AddTransaction
 
 logger = get_logger("router.transactions")
@@ -177,7 +178,7 @@ async def on_amount_entered(
     await state.set_state(AddTransaction.waiting_confirm)
 
     text, kb = _render_add_confirm(data, amount, False, chat_record, conn)
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
 @router.callback_query(AddTransaction.waiting_confirm, F.data == "addlump")
@@ -193,7 +194,7 @@ async def on_toggle_add_lump(
     text, kb = _render_add_confirm(data, data["amount"], new_lump, chat_record, conn)
     if callback.message is not None:
         try:
-            await callback.message.edit_text(text, reply_markup=kb)
+            await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
         except Exception:
             pass
     await callback.answer("Тип переключён")
@@ -211,7 +212,12 @@ async def on_confirm(
         [(data["kind"], data["amount"])],
     )
     if not check.ok:
-        await callback.answer(_block_line(check, data["currency"]), show_alert=True)
+        # Alert-попап plain-text → спойлер невозможен: при hide прячем цифру.
+        if chat_record.hide_amounts:
+            msg = "Не могу записать — операция уведёт баланс в минус."
+        else:
+            msg = _block_line(check, data["currency"], False)
+        await callback.answer(msg, show_alert=True)
         return
     tx = transaction_repo.create(
         conn,
@@ -226,11 +232,13 @@ async def on_confirm(
     await state.clear()
     if callback.message is not None:
         lump_mark = " [разовая]" if is_lump else ""
+        amount = hide_money(f"{tx.amount:.2f} {data['currency']}", chat_record.hide_amounts)
         await callback.message.edit_text(
             f"✅ Записано (id={tx.id})\n\n"
-            f"{_KIND_LABELS[tx.kind]} · {data['category_name']}{lump_mark} · "
-            f"{tx.amount:.2f} {data['currency']}",
+            f"{_KIND_LABELS[tx.kind]} · {esc(data['category_name'])}{lump_mark} · "
+            f"{amount}",
             reply_markup=None,
+            parse_mode="HTML",
         )
     await callback.answer("Записано")
     logger.info(
@@ -243,13 +251,14 @@ def _render_add_confirm(
     data: dict, amount: float, is_lump: bool, chat: Chat, conn: sqlite3.Connection
 ) -> tuple[str, InlineKeyboardMarkup]:
     kind = data["kind"]
+    hide = chat.hide_amounts
     flag = " [разовая]" if (kind == "expense" and is_lump) else ""
     lines = [
         "Подтверди:",
         "",
         _KIND_LABELS[kind],
-        f"Категория: {data['category_name']}{flag}",
-        f"Сумма: {amount:.2f} {chat.currency}",
+        f"Категория: {esc(data['category_name'])}{flag}",
+        f"Сумма: {hide_money(f'{amount:.2f} {chat.currency}', hide)}",
     ]
     if kind == "expense" and not is_lump:
         check = check_today_spend(
@@ -257,11 +266,15 @@ def _render_add_confirm(
             max_daily_plan=chat.max_daily_plan,
         )
         if check.over:
+            spent = hide_money(f"{check.today_spent:.2f} {chat.currency}", hide)
+            after = hide_money(f"{check.today_after:.2f}", hide)
+            target = hide_money(f"{check.target_day:.2f}", hide)
+            by = hide_money(f"{check.by:.2f}", hide)
             lines.append("")
             lines.append(
-                f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat.currency}. "
-                f"После операции будет {check.today_after:.2f}, "
-                f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+                f"⚠ Сегодня уже потрачено {spent}. "
+                f"После операции будет {after}, "
+                f"таргет {target}. Превышение: +{by}."
             )
     conservation = check_conservation(
         conn, chat.id, chat.timezone, chat.pay_day, [(kind, amount)]
@@ -271,7 +284,7 @@ def _render_add_confirm(
         rows.append([InlineKeyboardButton(text="✅ Сохранить", callback_data="addok")])
     else:
         lines.append("")
-        lines.append(_block_line(conservation, chat.currency))
+        lines.append(_block_line(conservation, chat.currency, hide))
     if kind == "expense":
         toggle_label = "🔁 Сделать ежедневной" if is_lump else "🔁 Сделать разовой"
         rows.append([InlineKeyboardButton(text=toggle_label, callback_data="addlump")])
@@ -279,10 +292,12 @@ def _render_add_confirm(
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _block_line(check: ConservationCheck, currency: str) -> str:
+def _block_line(check: ConservationCheck, currency: str, hide: bool) -> str:
     if check.violated == "savings":
-        return f"🚫 Не могу записать: в копилке только {check.savings_base:.2f} {currency}."
-    return f"🚫 Не могу записать: в кошельке только {check.wallet_base:.2f} {currency}."
+        amt = hide_money(f"{check.savings_base:.2f} {currency}", hide)
+        return f"🚫 Не могу записать: в копилке только {amt}."
+    amt = hide_money(f"{check.wallet_base:.2f} {currency}", hide)
+    return f"🚫 Не могу записать: в кошельке только {amt}."
 
 
 @router.callback_query(F.data == "addno")

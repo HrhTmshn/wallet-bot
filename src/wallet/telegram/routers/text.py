@@ -29,6 +29,7 @@ from wallet.domain.budget import (
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, pending_repo, transaction_repo
+from wallet.telegram.format import esc, hide_money
 from wallet.telegram.routers.tx_edit import maybe_handle_tx_edit_reply
 
 logger = get_logger("router.text")
@@ -127,7 +128,7 @@ async def on_free_voice(
 
     await _run_intake_pipeline(
         message, transcript, conn, chat_record, extractor,
-        source="voice", intro=f"🎙 Распознал: «{transcript}»",
+        source="voice", intro=f"🎙 Распознал: «{esc(transcript)}»",
     )
 
 
@@ -301,11 +302,11 @@ async def on_show_picker(
         return
 
     cats = category_repo.list_for_chat(conn, chat_record.id, kind=item.kind)
-    text = _render_picker_text(item)
+    text = _render_picker_text(item, chat_record.hide_amounts)
     kb = _build_picker_keyboard(pid, idx, item, cats)
     if callback.message is not None:
         try:
-            await callback.message.edit_text(text, reply_markup=kb)
+            await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
         except Exception:
             pass
     await callback.answer()
@@ -393,7 +394,7 @@ async def on_start_new_category(
     kb = _build_newcat_keyboard(pid)
     if callback.message is not None:
         try:
-            await callback.message.edit_text(text, reply_markup=kb)
+            await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
         except Exception:
             pass
     await callback.answer()
@@ -513,15 +514,17 @@ async def on_confirm_ok(
         await callback.answer()
         return
 
+    hide = chat_record.hide_amounts
     summary = "\n".join(
-        f"{_KIND_LABELS[k]} · {name}{' [разовая]' if is_lump else ''} · "
-        f"{amt:.2f} {chat_record.currency}"
-        f"{' — ' + note if note else ''}"
+        f"{_KIND_LABELS[k]} · {esc(name)}{' [разовая]' if is_lump else ''} · "
+        f"{hide_money(f'{amt:.2f} {chat_record.currency}', hide)}"
+        f"{' — ' + esc(note) if note else ''}"
         for k, amt, name, is_lump, note in saved
     )
     if callback.message is not None:
         await callback.message.edit_text(
-            f"✅ Записано {len(saved)}:\n\n{summary}", reply_markup=None
+            f"✅ Записано {len(saved)}:\n\n{summary}", reply_markup=None,
+            parse_mode="HTML",
         )
     await callback.answer("Записано")
 
@@ -706,7 +709,7 @@ async def _process_extracted_intent(
     preview = body
     if intro:
         preview = f"{intro}\n\n{preview}"
-    sent = await message.reply(preview, reply_markup=kb)
+    sent = await message.reply(preview, reply_markup=kb, parse_mode="HTML")
     pending_repo.set_preview_msg_id(conn, pending.id, sent.message_id)
 
 
@@ -722,7 +725,7 @@ async def _render_preview(
     )
     if callback.message is not None:
         try:
-            await callback.message.edit_text(text, reply_markup=kb)
+            await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
         except Exception:
             pass
 
@@ -740,16 +743,20 @@ def _build_preview_view(
         conn, chat.id, chat.timezone, chat.pay_day,
         [(t.kind, t.amount) for t in items],
     )
-    block = None if check.ok else _block_msg(check, chat.currency)
-    text = _render_preview_text(items, chat.currency, confidence, warning, block)
+    block = None if check.ok else _block_msg(check, chat.currency, chat.hide_amounts)
+    text = _render_preview_text(
+        items, chat.currency, confidence, warning, block, chat.hide_amounts
+    )
     kb = _build_confirm_keyboard(items, pid, allow_confirm=check.ok)
     return text, kb
 
 
-def _block_msg(check: ConservationCheck, currency: str) -> str:
+def _block_msg(check: ConservationCheck, currency: str, hide: bool) -> str:
     if check.violated == "savings":
-        return f"🚫 Не могу записать: в копилке только {check.savings_base:.2f} {currency}."
-    return f"🚫 Не могу записать: в кошельке только {check.wallet_base:.2f} {currency}."
+        amt = hide_money(f"{check.savings_base:.2f} {currency}", hide)
+        return f"🚫 Не могу записать: в копилке только {amt}."
+    amt = hide_money(f"{check.wallet_base:.2f} {currency}", hide)
+    return f"🚫 Не могу записать: в кошельке только {amt}."
 
 
 def _compute_warning(
@@ -766,10 +773,15 @@ def _compute_warning(
     )
     if not check.over:
         return None
+    hide = chat.hide_amounts
+    spent = hide_money(f"{check.today_spent:.2f} {chat.currency}", hide)
+    after = hide_money(f"{check.today_after:.2f}", hide)
+    target = hide_money(f"{check.target_day:.2f}", hide)
+    by = hide_money(f"{check.by:.2f}", hide)
     return (
-        f"⚠ Сегодня уже потрачено {check.today_spent:.2f} {chat.currency}. "
-        f"После операции будет {check.today_after:.2f}, "
-        f"таргет {check.target_day:.2f}. Превышение: +{check.by:.2f}."
+        f"⚠ Сегодня уже потрачено {spent}. "
+        f"После операции будет {after}, "
+        f"таргет {target}. Превышение: +{by}."
     )
 
 
@@ -805,11 +817,12 @@ def _build_confirm_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _render_picker_text(item: ParsedTransaction) -> str:
-    label = item.note or item.category_name
+def _render_picker_text(item: ParsedTransaction, hide: bool = False) -> str:
+    label = esc(item.note or item.category_name)
+    amount = hide_money(f"{item.amount:.2f}", hide)
     return (
         f"Выбери категорию для «{label}» ({_KIND_LABELS[item.kind]} · "
-        f"{item.amount:.2f}):"
+        f"{amount}):"
     )
 
 
@@ -841,7 +854,7 @@ def _build_picker_keyboard(
 
 
 def _render_newcat_text(item: ParsedTransaction) -> str:
-    label = item.note or item.category_name
+    label = esc(item.note or item.category_name)
     return (
         f"Ответь на это сообщение названием новой категории для «{label}» "
         f"(до {MAX_NEW_CATEGORY_CHARS} симв.).\n\n"
@@ -866,6 +879,7 @@ def _render_preview_text(
     confidence: float,
     warning: str | None = None,
     block: str | None = None,
+    hide: bool = False,
 ) -> str:
     lines = ["Распознал, подтверди:\n"]
     total = 0.0
@@ -876,14 +890,15 @@ def _render_preview_text(
         if t.kind == "expense":
             flags.append("разовая" if t.is_lump_sum else "ежедневная")
         marker = f" [{', '.join(flags)}]" if flags else ""
-        note = f" — {t.note}" if t.note else ""
+        note = f" — {esc(t.note)}" if t.note else ""
+        amount = hide_money(f"{t.amount:.2f} {currency}", hide)
         lines.append(
-            f"{_KIND_LABELS[t.kind]} · {t.category_name}{marker} · "
-            f"{t.amount:.2f} {currency}{note}"
+            f"{_KIND_LABELS[t.kind]} · {esc(t.category_name)}{marker} · "
+            f"{amount}{note}"
         )
         total += t.amount
     if len(items) > 1:
-        lines.append(f"\nИтого: {total:.2f} {currency}")
+        lines.append(f"\nИтого: {hide_money(f'{total:.2f} {currency}', hide)}")
     if confidence < 0.7:
         lines.append(f"\n⚠ Уверенность: {int(confidence * 100)}%")
     if warning:

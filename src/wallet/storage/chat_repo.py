@@ -107,6 +107,17 @@ def set_max_daily_plan(
     return _row_to_chat(row) if row else None
 
 
+def set_hide_amounts(
+    conn: sqlite3.Connection, chat_id: int, value: bool
+) -> Chat | None:
+    with conn:
+        conn.execute(
+            "UPDATE chats SET hide_amounts = ? WHERE id = ?", (1 if value else 0, chat_id)
+        )
+    row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return _row_to_chat(row) if row else None
+
+
 def delete_by_tg_id(conn: sqlite3.Connection, telegram_chat_id: int) -> bool:
     with conn:
         cur = conn.execute(
@@ -128,4 +139,5 @@ def _row_to_chat(row: sqlite3.Row) -> Chat:
         approved_at=datetime.fromisoformat(row["approved_at"]) if row["approved_at"] else None,
         pay_day=row["pay_day"] if "pay_day" in row.keys() else None,
         max_daily_plan=row["max_daily_plan"] if "max_daily_plan" in row.keys() else None,
+        hide_amounts=bool(row["hide_amounts"]) if "hide_amounts" in row.keys() else False,
     )

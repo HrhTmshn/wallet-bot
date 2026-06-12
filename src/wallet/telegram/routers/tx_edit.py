@@ -21,6 +21,7 @@ from wallet.storage import (
     pending_tx_edits_repo,
     transaction_repo,
 )
+from wallet.telegram.format import esc, hide_money
 
 MAX_NOTE_CHARS = 200
 MAX_CATEGORY_CHARS = 30
@@ -53,7 +54,7 @@ async def cmd_transactions(
     message: Message, conn: sqlite3.Connection, chat_record: Chat
 ) -> None:
     text, kb = _render_list_page(conn, chat_record, page=0)
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("txed:"))
@@ -170,7 +171,11 @@ async def _act_menu(
         await _safe_edit(callback, _render_card_text(conn, chat, tx), _date_menu_kb(tx, page, chat.timezone))
     elif sub == "amt":
         cap = max_editable_amount(*_balance_base(conn, chat, tx), tx.kind)
-        extra = f", но не более {cap:.2f} {chat.currency}" if cap is not None else ""
+        if cap is not None:
+            cap_str = hide_money(f"{cap:.2f} {chat.currency}", chat.hide_amounts)
+            extra = f", но не более {cap_str}"
+        else:
+            extra = ""
         await _act_request_reply(
             callback, conn, chat, tx_id, page, field="amount",
             prompt=f"Ответь на это сообщение новой суммой (например 76 или 76.50{extra}).",
@@ -334,7 +339,7 @@ async def _act_request_reply(
     back_kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="← Назад", callback_data=f"txed:open:{tx.id}:{page}")]
     ])
-    context_line = f"Редактирую: {_render_row(tx, _category_name(conn, tx.category_id), chat)}"
+    context_line = f"Редактирую: {esc(_render_row(tx, _category_name(conn, tx.category_id), chat))}"
     await _safe_edit(callback, f"{context_line}\n\n{prompt}", back_kb)
     pending_tx_edits_repo.create(
         conn,
@@ -415,8 +420,10 @@ def _render_row(t: Transaction, cat_name: str | None, chat: Chat) -> str:
     when = to_local(t.occurred_at, chat.timezone).strftime("%d.%m")
     cat = cat_name or "???"
     cur = _CURRENCY_SHORT.get(chat.currency, chat.currency)
-    amount = _fmt_amount(t.amount)
-    base = f"{emoji} {when} {cat} {amount}{cur}"
+    if chat.hide_amounts:
+        base = f"{emoji} {when} {cat} •••"
+    else:
+        base = f"{emoji} {when} {cat} {_fmt_amount(t.amount)}{cur}"
     if t.note:
         budget = max(0, 50 - len(base) - 3)
         if budget > 3:
@@ -442,12 +449,13 @@ def _render_card_text(conn: sqlite3.Connection, chat: Chat, tx: Transaction) -> 
     cat_name = cat.name if cat else "Категория удалена"
     local_dt = to_local(tx.occurred_at, chat.timezone)
     weekday = _WEEKDAY_RU[local_dt.weekday()]
+    amount = hide_money(f"{tx.amount:.2f} {chat.currency}", chat.hide_amounts)
     lines = [
-        f"{_KIND_FULL[tx.kind]} · {cat_name} · {tx.amount:.2f} {chat.currency}",
+        f"{_KIND_FULL[tx.kind]} · {esc(cat_name)} · {amount}",
         f"📅 {local_dt.strftime('%d.%m.%Y')} ({weekday})",
     ]
     if tx.note:
-        lines.append(f"📝 {tx.note}")
+        lines.append(f"📝 {esc(tx.note)}")
     else:
         lines.append("📝 (нет описания)")
     if tx.kind == "expense":
@@ -597,10 +605,10 @@ async def _safe_edit(
     if callback.message is None:
         return
     try:
-        await callback.message.edit_text(text, reply_markup=kb)
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         try:
-            await callback.message.answer(text, reply_markup=kb)
+            await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
         except Exception:
             logger.exception("failed to render tx_edit message")
 
@@ -667,13 +675,18 @@ async def _apply_amount(
     )
     if not check.ok:
         cap = max_editable_amount(check.wallet_base, check.savings_base, tx.kind)
-        limit = f" Введи не больше {cap:.2f} {chat.currency}." if cap is not None else ""
-        await message.reply(f"Так нельзя — баланс уйдёт в минус.{limit}")
+        if chat.hide_amounts or cap is None:
+            await message.reply("Так нельзя — баланс уйдёт в минус.")
+        else:
+            await message.reply(
+                f"Так нельзя — баланс уйдёт в минус. Введи не больше {cap:.2f} {chat.currency}."
+            )
         return
     transaction_repo.update_amount(conn, edit.transaction_id, chat.id, amount)
+    amount_str = hide_money(f"{amount:.2f} {chat.currency}", chat.hide_amounts)
     await _finalize_reply(
         message, edit, conn, chat,
-        confirmation=f"✓ Сумма: {amount:.2f} {chat.currency}",
+        confirmation=f"✓ Сумма: {amount_str}",
     )
 
 
@@ -691,7 +704,7 @@ async def _apply_note(
     transaction_repo.update_note(conn, edit.transaction_id, chat.id, note)
     await _finalize_reply(
         message, edit, conn, chat,
-        confirmation=f"✓ Note: {note}",
+        confirmation=f"✓ Note: {esc(note)}",
     )
 
 
@@ -753,7 +766,7 @@ async def _apply_new_category(
     transaction_repo.update_category(conn, edit.transaction_id, chat.id, cat.id)
     await _finalize_reply(
         message, edit, conn, chat,
-        confirmation=f"✓ Категория: {cat.name}",
+        confirmation=f"✓ Категория: {esc(cat.name)}",
     )
 
 
@@ -777,7 +790,9 @@ async def _finalize_reply(
             return
         text, kb = _render_card(conn, chat, tx, edit.list_page)
         try:
-            await message.reply(f"{confirmation}\n\n{text}", reply_markup=kb)
+            await message.reply(
+                f"{confirmation}\n\n{text}", reply_markup=kb, parse_mode="HTML"
+            )
         except Exception:
             logger.exception("failed to render refreshed card after reply")
 
@@ -796,6 +811,7 @@ async def _refresh_card_by_id(
             message_id=card_msg_id,
             text=text,
             reply_markup=kb,
+            parse_mode="HTML",
         )
         return True
     except Exception:
