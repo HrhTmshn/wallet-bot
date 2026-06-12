@@ -1,5 +1,20 @@
 # Changelog
 
+## [v_0.20.0] - 2026-06-12
+### Fixed
+- Balance/report breakdown silently omitted withdrawals. `_render_budget_block`'s "В этом цикле" section listed income, savings-out and spending but never `withdrawal_total`, so once a chat had any "возврат из накоплений" the listed lines no longer reconciled with the wallet figure (e.g. saved 5000, returned 2500 → "🐷 Накоплено: 2500" but the breakdown only showed "−5000"). The savings rows are now a grouped "• Копилка:" sub-paragraph showing both "Отложено" and "Возвращено", so the arithmetic visibly adds up (income +returned −saved −spent = wallet).
+
+### Changed
+- `telegram/format.py` — new `fmt_money(value, currency)` (number and currency joined by a non-breaking space so the currency can't wrap to its own line on narrow phones like an iPhone 8) and `money(value, currency, hide)` (= `fmt_money` + optional spoiler). Reports now format every currency-bearing amount through `money()`.
+- `_render_budget_block` reworked: "Кошелёк для трат" → "Кошелёк" (there's only one wallet vs the savings jar); the cycle breakdown is grouped into "• Копилка:" (Отложено/Возвращено) and "• Траты:" (Крупные/Ежедневные) sub-paragraphs with short labels. Two new flags: `show_daily_plan` and `show_breakdown`.
+- De-duplicated `/month`. It rendered the per-category overview **and** the budget block's "В этом цикле" summary — the same totals twice. `/month` now passes `show_breakdown=False` (overview already itemizes by category), keeping only Кошелёк / Накоплено / На день below it. `/month`'s overview also merges the saving and withdrawal kind-sections into one "🐷 Копилка:" group (Отложено / Возврат).
+- De-duplicated the daily plan in `/balance`. The plan appeared as both the budget block's "На день: X × N дн." and the today block's "/ план X". `/balance` now passes `show_daily_plan=False` (the today block carries the plan), and the today block's plan line gained the "× N дн." suffix via a new `TodayPosition.days_left`. `/month` keeps its own "На день" line (it has no today block).
+- NBSP applied to the daily-overspend warning and all report totals, so amounts like "789.47 UAH" stay intact when wrapping.
+- 11 new tests in `test_budget_render.py` (fmt_money NBSP, wallet rename, grouped savings/spending, withdrawal line present, no-withdrawal hides the line, show_daily_plan/show_breakdown flags, today plan carries days, /month overview groups savings). test_spoiler NBSP assertions updated. 184 → 195.
+
+### Why this release
+Balance-display polish driven by using the bot daily with family. The withdrawal omission was a real reconciliation bug; the rest tightens `/month` (which felt redundant and cluttered next to the cleaner `/balance`) and fixes amount wrapping on small phones.
+
 ## [v_0.19.0] - 2026-06-12
 ### Added
 - `/silent on|off` — per-chat quiet mode. When on, the bot's outgoing messages in that chat arrive without a notification sound (`disable_notification=True`), useful in a shared group chat. Mirrors the `/hide` command shape; `/silent` with no arg shows the current state. Migration `011_chats_silent.sql` adds `silent INTEGER NOT NULL DEFAULT 0` (schema_version → 11); `Chat.silent`, `chat_repo.set_silent`, defensive `_row_to_chat` read. Default off.

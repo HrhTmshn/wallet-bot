@@ -6,7 +6,7 @@ from wallet.domain.budget import MonthBudget
 from wallet.domain.models import Transaction
 from wallet.storage import chat_repo
 from wallet.storage.db import migrations_dir, run_migrations
-from wallet.telegram.format import esc, hide_money
+from wallet.telegram.format import NBSP, esc, hide_money
 from wallet.telegram.routers.reports import _render_budget_block
 from wallet.telegram.routers.text import _render_preview_text
 from wallet.telegram.routers.tx_edit import _render_row
@@ -64,14 +64,14 @@ def _budget() -> MonthBudget:
 
 def test_budget_block_spoilers_when_hidden():
     out = _render_budget_block(_budget(), "UAH", True)
-    assert "<tg-spoiler>14500.00 UAH</tg-spoiler>" in out  # wallet figure wrapped
-    assert "<tg-spoiler>7000.00 UAH</tg-spoiler>" in out   # savings figure wrapped
+    assert "<tg-spoiler>14500.00 UAH</tg-spoiler>" in out  # wallet figure wrapped (NBSP)
+    assert "<tg-spoiler>7000.00 UAH</tg-spoiler>" in out   # savings figure wrapped
 
 
 def test_budget_block_plain_when_not_hidden():
     out = _render_budget_block(_budget(), "UAH", False)
     assert "<tg-spoiler>" not in out
-    assert "14500.00 UAH" in out
+    assert f"14500.00{NBSP}UAH" in out
 
 
 def _tx(amount: float) -> Transaction:

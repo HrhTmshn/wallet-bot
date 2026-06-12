@@ -15,7 +15,7 @@ from wallet.infra.clock import (
     week_bounds_utc,
 )
 from wallet.storage import chat_repo, transaction_repo
-from wallet.telegram.format import esc, hide_money
+from wallet.telegram.format import esc, hide_money, money
 
 router = Router(name="reports")
 
@@ -69,7 +69,9 @@ async def cmd_month(message: Message, conn: sqlite3.Connection, chat_record: Cha
         conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
         max_daily_plan=chat_record.max_daily_plan,
     )
-    text += "\n\n" + _render_budget_block(budget, chat_record.currency, chat_record.hide_amounts)
+    text += "\n\n" + _render_budget_block(
+        budget, chat_record.currency, chat_record.hide_amounts, show_breakdown=False
+    )
     await message.answer(text, parse_mode="HTML")
 
 
@@ -82,7 +84,9 @@ async def cmd_balance(message: Message, conn: sqlite3.Connection, chat_record: C
     header = _cycle_header(
         chat_record, budget.period_start_utc, budget.period_end_utc, prefix="💼 Баланс"
     )
-    body = _render_budget_block(budget, chat_record.currency, chat_record.hide_amounts)
+    body = _render_budget_block(
+        budget, chat_record.currency, chat_record.hide_amounts, show_daily_plan=False
+    )
     position = today_position(
         conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
         max_daily_plan=chat_record.max_daily_plan,
@@ -286,7 +290,7 @@ def _render_period_expense(
     hide = chat.hide_amounts
     lines = [
         header, "",
-        f"💸 Расходы: {hide_money(f'{total:.2f} {chat.currency}', hide)}", "",
+        f"💸 Расходы: {money(total, chat.currency, hide)}", "",
     ]
     for name, _, amount in by_cat:
         lines.append(f"• {esc(name)} — {hide_money(f'{amount:.2f}', hide)}")
@@ -312,55 +316,75 @@ def _render_period_overview(
 
     hide = chat.hide_amounts
     lines = [header]
-    for kind in ("income", "expense", "saving", "withdrawal"):
+    for kind in ("income", "expense"):
         if kind not in grouped:
             continue
         lines.append("")
-        lines.append(
-            f"{_KIND_LABELS[kind]}: {hide_money(f'{totals[kind]:.2f} {chat.currency}', hide)}"
-        )
+        lines.append(f"{_KIND_LABELS[kind]}: {money(totals[kind], chat.currency, hide)}")
         for name, amount in grouped[kind]:
             lines.append(f"• {esc(name)} — {hide_money(f'{amount:.2f}', hide)}")
+
+    saving = totals.get("saving", 0.0)
+    withdrawal = totals.get("withdrawal", 0.0)
+    if saving > 0 or withdrawal > 0:
+        lines.append("")
+        lines.append("🐷 Копилка:")
+        if saving > 0:
+            lines.append(f"• Отложено: {money(saving, chat.currency, hide)}")
+        if withdrawal > 0:
+            lines.append(f"• Возврат: {money(withdrawal, chat.currency, hide)}")
     return "\n".join(lines)
 
 
 def _render_today_block(pos: TodayPosition, currency: str, hide: bool) -> str:
     if pos.target_day <= 0:
         return ""
+    plan = money(pos.target_day, currency, hide)
+    days = f" × {pos.days_left} дн." if pos.days_left > 0 else ""
     head = (
-        f"📍 Сегодня: потрачено {hide_money(f'{pos.today_spent:.2f}', hide)}\n"
-        f"/ план {hide_money(f'{pos.target_day:.2f} {currency}', hide)}"
+        f"📍 Сегодня: потрачено {money(pos.today_spent, currency, hide)}\n"
+        f"/ план {plan}{days}"
     )
     if pos.over:
-        over = hide_money(f"{abs(pos.remaining):.2f} {currency}", hide)
-        return f"{head}\n⚠ Превышение плана на {over}"
-    rem = hide_money(f"{pos.remaining:.2f} {currency}", hide)
-    return f"{head}\nОсталось на сегодня: {rem}"
+        return f"{head}\n⚠ Превышение плана на {money(abs(pos.remaining), currency, hide)}"
+    return f"{head}\nОсталось на сегодня: {money(pos.remaining, currency, hide)}"
 
 
-def _render_budget_block(budget, currency: str, hide: bool) -> str:
+def _render_budget_block(
+    budget, currency: str, hide: bool,
+    show_daily_plan: bool = True, show_breakdown: bool = True,
+) -> str:
     days_left = budget.days_remaining()
     daily_spent = budget.expense_total - budget.lump_total
-    lines = [
-        f"💰 Кошелёк для трат: {hide_money(f'{budget.wallet_balance:.2f} {currency}', hide)}"
-    ]
+    lines = [f"💰 Кошелёк: {money(budget.wallet_balance, currency, hide)}"]
     if budget.savings_balance > 0:
-        lines.append(f"🐷 Накоплено: {hide_money(f'{budget.savings_balance:.2f} {currency}', hide)}")
-    lines.append("")
-    lines.append("В этом цикле:")
-    lines.append(f"• Доход: +{hide_money(f'{budget.income_total:.2f} {currency}', hide)}")
-    if budget.saving_total > 0:
-        lines.append(f"• В накопления: −{hide_money(f'{budget.saving_total:.2f} {currency}', hide)}")
-    if budget.lump_total > 0:
-        lines.append(f"• Крупные траты: −{hide_money(f'{budget.lump_total:.2f} {currency}', hide)}")
-    lines.append(f"• Потрачено ежедневных: −{hide_money(f'{daily_spent:.2f} {currency}', hide)}")
-    lines.append("")
-    if days_left > 0:
-        line = f"На день: {hide_money(f'{budget.remaining_per_day():.2f} {currency}', hide)} × {days_left} дн."
-        raw = max(0.0, budget.wallet_balance) / days_left
-        if budget.max_daily_plan is not None and raw > budget.max_daily_plan + 1e-9:
-            line += f"\n(ограничено лимитом {hide_money(f'{budget.max_daily_plan:.2f} {currency}', hide)})"
-        lines.append(line)
-    else:
-        lines.append("Цикл завершён.")
+        lines.append(f"🐷 Накоплено: {money(budget.savings_balance, currency, hide)}")
+
+    if show_breakdown:
+        lines.append("")
+        lines.append("В этом цикле:")
+        lines.append(f"• Доход: +{money(budget.income_total, currency, hide)}")
+        if budget.saving_total > 0 or budget.withdrawal_total > 0:
+            lines.append("• Копилка:")
+            if budget.saving_total > 0:
+                lines.append(f"   – Отложено: {money(budget.saving_total, currency, hide)}")
+            if budget.withdrawal_total > 0:
+                lines.append(f"   – Возвращено: {money(budget.withdrawal_total, currency, hide)}")
+        if budget.lump_total > 0 or daily_spent > 0:
+            lines.append("• Траты:")
+            if budget.lump_total > 0:
+                lines.append(f"   – Крупные: {money(budget.lump_total, currency, hide)}")
+            if daily_spent > 0:
+                lines.append(f"   – Ежедневные: {money(daily_spent, currency, hide)}")
+
+    if show_daily_plan:
+        lines.append("")
+        if days_left > 0:
+            line = f"На день: {money(budget.remaining_per_day(), currency, hide)} × {days_left} дн."
+            raw = max(0.0, budget.wallet_balance) / days_left
+            if budget.max_daily_plan is not None and raw > budget.max_daily_plan + 1e-9:
+                line += f"\n(ограничено лимитом {money(budget.max_daily_plan, currency, hide)})"
+            lines.append(line)
+        else:
+            lines.append("Цикл завершён.")
     return "\n".join(lines)

@@ -105,6 +105,7 @@ class TodayPosition:
     target_day: float
     remaining: float
     over: bool
+    days_left: int = 0
 
 
 def today_position(
@@ -119,14 +120,16 @@ def today_position(
     today_spent = transaction_repo.sum_today_non_lump(
         conn, chat_id, today_start, today_end
     )
-    target = build_cycle_budget(
+    budget = build_cycle_budget(
         conn, chat_id, tz_name, pay_day, max_daily_plan=max_daily_plan
-    ).remaining_per_day(ref)
+    )
+    target = budget.remaining_per_day(ref)
     return TodayPosition(
         today_spent=today_spent,
         target_day=target,
         remaining=target - today_spent,
         over=target > 0 and today_spent > target,
+        days_left=budget.days_remaining(ref),
     )
 
 
