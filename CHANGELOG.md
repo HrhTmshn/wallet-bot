@@ -1,5 +1,20 @@
 # Changelog
 
+## [v_0.22.0] - 2026-06-13
+### Added
+- `--debug` flag (or `WALLET_DEBUG=1/true/yes/on` env) for the dev bot. When on, logging runs at DEBUG and a separate `logs/wallet.debug.log` (rotating 5 MB × 3) captures a full trace: every incoming update (messages, button taps — chat/user/content), every outgoing Telegram API call (method, chat, reply text, button count), AI intake input + extracted result (provider used, confidence, transaction count/kinds), voice transcripts, and `/add` FSM transitions. Purpose: make dev smoke tests verifiable from logs (previously reports/settings commands and button presses left no trace). Off by default — prod is unchanged (INFO, no debug file, no message content logged).
+- `telegram/middlewares/debug_trace.py` — `DebugIncomingMiddleware` (Dispatcher outer middleware, registered before `AuthMiddleware` so it sees every update including auth-blocked ones) and `DebugOutgoingMiddleware` (`BaseRequestMiddleware` on `bot.session`, mirroring `SilentSessionMiddleware`). Both are registered **only** when `--debug`, so prod pays zero per-message cost. Message/preview text is clipped to ~300 chars.
+
+### Security
+- Secret redaction in logs, **always on (dev and prod)**. `RedactionFilter` (attached to every log handler) scrubs the literal bot token and both AI API keys from any record before it is written, so a leaked secret (e.g. an aiogram error embedding the token in an `api.telegram.org/bot<TOKEN>/` URL) never reaches disk. Installed right after config load via `install_redaction(...)`.
+- The main `wallet.log` handler is now explicitly pinned to INFO, so DEBUG content never lands in it even when the logger runs at DEBUG. User message text / transcripts are logged only at DEBUG (dev only); in prod they are treated as private and never written.
+
+### Changed
+- 10 new tests in `test_debug_log.py` (redaction scrub/no-op/clean-text, `_debug_enabled` argv+env, incoming/outgoing middleware logging + pass-through, debug-file routing keeping DEBUG out of `wallet.log`). 202 → 212.
+
+### Why this release
+The v_0.21.0 smoke exposed that report/settings commands and button presses weren't logged at all, so a user's "it works" couldn't be confirmed under the hood. This adds a dev-only deep trace (gated, zero prod cost) plus airtight secret redaction, so every future smoke test is log-verifiable.
+
 ## [v_0.21.0] - 2026-06-13
 ### Added
 - `/hidesavings on|off` — per-chat toggle that removes the savings jar from `/balance` and `/month` so a large accumulated balance next to a small daily allowance doesn't undercut the urge to save. When on, both the "🐷 Накоплено" balance line and the per-cycle "🐷 Копилка" / "• Копилка:" breakdown are dropped from those reports; the wallet figure is unchanged, since savings are still subtracted from it (the perpetual-balance math is untouched — this is purely a display toggle). Mirrors the `/hide` and `/silent` command shape; `/hidesavings` with no arg shows the current state. Migration `012_chats_hide_savings.sql` adds `hide_savings INTEGER NOT NULL DEFAULT 0` (schema_version → 12); `Chat.hide_savings`, `chat_repo.set_hide_savings`, defensive `_row_to_chat` read. Default off.

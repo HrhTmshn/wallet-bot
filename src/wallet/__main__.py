@@ -1,4 +1,6 @@
 import ctypes
+import logging
+import os
 import sys
 from pathlib import Path
 
@@ -9,7 +11,7 @@ from wallet.ai.router import FallbackIntentExtractor
 from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
 from wallet.infra import secrets, single_instance
-from wallet.infra.log import get_logger, setup_logging
+from wallet.infra.log import get_logger, install_redaction, setup_logging
 from wallet.infra.paths import resolve_paths
 from wallet.storage import chat_repo, pending_repo, pending_tx_edits_repo, seed
 from wallet.storage.db import connect, run_migrations
@@ -27,14 +29,26 @@ def main() -> int:
     if not single_instance.acquire("WalletBotSingleInstance"):
         return 1
 
-    setup_logging(paths.logs_dir, console=not paths.is_frozen)
+    debug = _debug_enabled()
+    setup_logging(
+        paths.logs_dir,
+        console=not paths.is_frozen,
+        level=logging.DEBUG if debug else logging.INFO,
+        debug_file=debug,
+    )
     logger = get_logger()
+    if debug:
+        logger.info("debug logging enabled -> logs/wallet.debug.log")
 
     try:
         cfg = load_config(paths.env_path)
     except Exception:
         logger.exception("config load failed")
         return 1
+
+    install_redaction(
+        [cfg.telegram_bot_token, cfg.groq_api_key, cfg.google_ai_studio_api_key]
+    )
 
     logger.info(
         "config loaded: tz=%s currency=%s admin_id=%s frozen=%s",
@@ -61,7 +75,7 @@ def main() -> int:
         transcriber = GroqWhisperTranscriber(api_key=cfg.groq_api_key)
         receipt_parser = GeminiReceiptParser(api_key=cfg.google_ai_studio_api_key)
 
-        bot = WalletBot(cfg, conn, extractor, transcriber, receipt_parser)
+        bot = WalletBot(cfg, conn, extractor, transcriber, receipt_parser, debug=debug)
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
 
         try:
@@ -73,6 +87,12 @@ def main() -> int:
 
     logger.info("exited cleanly")
     return 0
+
+
+def _debug_enabled() -> bool:
+    if "--debug" in sys.argv:
+        return True
+    return os.environ.get("WALLET_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _backfill_seed_categories(conn) -> None:

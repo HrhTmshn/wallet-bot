@@ -19,7 +19,13 @@ class FallbackIntentExtractor:
 
     async def extract(self, text: str, ctx: ChatContext) -> ExtractedIntent:
         try:
-            return await self._primary.extract(text, ctx)
+            result = await self._primary.extract(text, ctx)
+            logger.debug("extract via primary: n_tx=%d confidence=%.2f",
+                         len(result.transactions), result.confidence)
+            return result
         except (AIRateLimited, AIBadResponse, AIProviderError) as e:
             logger.warning("primary failed (%s), falling back: %s", type(e).__name__, e)
-            return await self._fallback.extract(text, ctx)
+            result = await self._fallback.extract(text, ctx)
+            logger.debug("extract via fallback: n_tx=%d confidence=%.2f",
+                         len(result.transactions), result.confidence)
+            return result

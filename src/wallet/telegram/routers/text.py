@@ -660,6 +660,10 @@ async def _run_intake_pipeline(
     intro: str | None = None,
 ) -> None:
     ctx = _build_chat_context(conn, chat_record)
+    logger.debug(
+        "intake source=%s chat=%s text=%r categories=%d learned=%d",
+        source, chat_record.id, text, len(ctx.categories), len(ctx.learned_mappings),
+    )
     try:
         result = await extractor.extract(text, ctx)
     except AIRateLimited:
@@ -688,6 +692,11 @@ async def _process_extracted_intent(
     intro: str | None = None,
 ) -> None:
     valid = [t for t in result.transactions if t.amount > 0]
+    logger.debug(
+        "extracted chat=%s n_tx=%d valid=%d confidence=%.2f kinds=%s clarify=%r",
+        chat_record.id, len(result.transactions), len(valid), result.confidence,
+        [t.kind for t in valid], result.clarification_needed,
+    )
     if not valid:
         if result.clarification_needed:
             await message.reply(result.clarification_needed)

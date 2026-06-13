@@ -7,6 +7,10 @@ from wallet.ai.interfaces import IntentExtractor, ReceiptParser, TranscriptionPr
 from wallet.config import Config
 from wallet.infra.log import get_logger
 from wallet.telegram.middlewares.auth import AuthMiddleware
+from wallet.telegram.middlewares.debug_trace import (
+    DebugIncomingMiddleware,
+    DebugOutgoingMiddleware,
+)
 from wallet.telegram.middlewares.silent import SilentSessionMiddleware
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
@@ -27,6 +31,7 @@ class WalletBot:
         extractor: IntentExtractor,
         transcriber: TranscriptionProvider,
         receipt_parser: ReceiptParser,
+        debug: bool = False,
     ):
         self.cfg = cfg
         self.conn = conn
@@ -34,8 +39,14 @@ class WalletBot:
         self.transcriber = transcriber
         self.receipt_parser = receipt_parser
         self.bot = Bot(token=cfg.telegram_bot_token)
+        if debug:
+            self.bot.session.middleware(DebugOutgoingMiddleware())
         self.bot.session.middleware(SilentSessionMiddleware(conn))
         self.dp = Dispatcher()
+        if debug:
+            # Registered before AuthMiddleware so it sees every update,
+            # including ones auth blocks (pending/blocked chats).
+            self.dp.update.outer_middleware(DebugIncomingMiddleware())
         self.dp.update.outer_middleware(AuthMiddleware(conn, cfg.telegram_admin_id))
         self.dp.include_router(admin_router.build_router(cfg.telegram_admin_id))
         self.dp.include_router(auth_router.router)

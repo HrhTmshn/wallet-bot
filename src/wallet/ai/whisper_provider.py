@@ -42,4 +42,9 @@ class GroqWhisperTranscriber:
             text = getattr(resp, "text", None)
             if text is None:
                 raise AIBadResponse("no text in whisper response")
-        return text.strip()
+        text = text.strip()
+        logger.debug(
+            "transcribed bytes=%d mime=%s lang=%s -> %r",
+            len(audio), mime, lang_hint, text,
+        )
+        return text

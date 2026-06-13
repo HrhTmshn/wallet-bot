@@ -51,6 +51,7 @@ async def cmd_add(
 ) -> None:
     await state.clear()
     await state.set_state(AddTransaction.waiting_kind)
+    logger.debug("fsm /add start chat=%s -> waiting_kind", chat_record.id)
     await state.update_data(
         chat_db_id=chat_record.id,
         currency=chat_record.currency,
@@ -83,6 +84,7 @@ async def on_kind_picked(
             kind=kind, category_id=cat.id, category_name=cat.name
         )
         await state.set_state(AddTransaction.waiting_amount)
+        logger.debug("fsm kind=%s chat=%s -> waiting_amount", kind, data["chat_db_id"])
         if callback.message is not None:
             await callback.message.edit_text(
                 f"{_KIND_LABELS[kind]} → {cat.name}\n\n"
@@ -105,6 +107,7 @@ async def on_kind_picked(
 
     await state.update_data(kind=kind)
     await state.set_state(AddTransaction.waiting_category)
+    logger.debug("fsm kind=%s chat=%s -> waiting_category", kind, data["chat_db_id"])
 
     rows: list[list[InlineKeyboardButton]] = []
     row: list[InlineKeyboardButton] = []
@@ -143,6 +146,7 @@ async def on_category_picked(
     data = await state.get_data()
     await state.update_data(category_id=cat.id, category_name=cat.name)
     await state.set_state(AddTransaction.waiting_amount)
+    logger.debug("fsm category=%s chat=%s -> waiting_amount", cat.name, data["chat_db_id"])
 
     if callback.message is not None:
         await callback.message.edit_text(
@@ -176,6 +180,7 @@ async def on_amount_entered(
     data = await state.get_data()
     await state.update_data(amount=amount, is_lump_sum=False)
     await state.set_state(AddTransaction.waiting_confirm)
+    logger.debug("fsm amount=%s chat=%s -> waiting_confirm", amount, data["chat_db_id"])
 
     text, kb = _render_add_confirm(data, amount, False, chat_record, conn)
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
