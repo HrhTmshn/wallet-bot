@@ -129,6 +129,17 @@ def set_silent(
     return _row_to_chat(row) if row else None
 
 
+def set_hide_savings(
+    conn: sqlite3.Connection, chat_id: int, value: bool
+) -> Chat | None:
+    with conn:
+        conn.execute(
+            "UPDATE chats SET hide_savings = ? WHERE id = ?", (1 if value else 0, chat_id)
+        )
+    row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return _row_to_chat(row) if row else None
+
+
 def delete_by_tg_id(conn: sqlite3.Connection, telegram_chat_id: int) -> bool:
     with conn:
         cur = conn.execute(
@@ -152,4 +163,5 @@ def _row_to_chat(row: sqlite3.Row) -> Chat:
         max_daily_plan=row["max_daily_plan"] if "max_daily_plan" in row.keys() else None,
         hide_amounts=bool(row["hide_amounts"]) if "hide_amounts" in row.keys() else False,
         silent=bool(row["silent"]) if "silent" in row.keys() else False,
+        hide_savings=bool(row["hide_savings"]) if "hide_savings" in row.keys() else False,
     )

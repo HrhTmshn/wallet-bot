@@ -70,7 +70,8 @@ async def cmd_month(message: Message, conn: sqlite3.Connection, chat_record: Cha
         max_daily_plan=chat_record.max_daily_plan,
     )
     text += "\n\n" + _render_budget_block(
-        budget, chat_record.currency, chat_record.hide_amounts, show_breakdown=False
+        budget, chat_record.currency, chat_record.hide_amounts,
+        show_breakdown=False, show_savings=not chat_record.hide_savings,
     )
     await message.answer(text, parse_mode="HTML")
 
@@ -85,7 +86,8 @@ async def cmd_balance(message: Message, conn: sqlite3.Connection, chat_record: C
         chat_record, budget.period_start_utc, budget.period_end_utc, prefix="💼 Баланс"
     )
     body = _render_budget_block(
-        budget, chat_record.currency, chat_record.hide_amounts, show_daily_plan=False
+        budget, chat_record.currency, chat_record.hide_amounts,
+        show_daily_plan=False, show_savings=not chat_record.hide_savings,
     )
     position = today_position(
         conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
@@ -258,6 +260,47 @@ async def cmd_silent(
     await message.answer("Используй /silent on или /silent off.")
 
 
+@router.message(Command("hidesavings"))
+async def cmd_hidesavings(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    arg = (command.args or "").strip().lower()
+    if not arg:
+        state = "включено" if chat_record.hide_savings else "выключено"
+        await message.answer(
+            f"Скрытие накоплений сейчас {state}.\n"
+            "Когда включено — копилка не показывается в /balance и /month, "
+            "но продолжает вычитаться из кошелька. Посмотреть её отдельно — /savings.\n\n"
+            "Включить:  /hidesavings on\n"
+            "Выключить: /hidesavings off"
+        )
+        return
+    if arg in ("on", "вкл", "1"):
+        chat_repo.set_hide_savings(conn, chat_record.id, True)
+        await message.answer("Накопления скрыты из баланса. Посмотреть — /savings.")
+        return
+    if arg in ("off", "выкл", "0"):
+        chat_repo.set_hide_savings(conn, chat_record.id, False)
+        await message.answer("Накопления снова показываются в балансе.")
+        return
+    await message.answer("Используй /hidesavings on или /hidesavings off.")
+
+
+@router.message(Command("savings"))
+async def cmd_savings(message: Message, conn: sqlite3.Connection, chat_record: Chat) -> None:
+    budget = build_cycle_budget(
+        conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
+        max_daily_plan=chat_record.max_daily_plan,
+    )
+    await message.answer(
+        _render_savings_block(budget, chat_record.currency, chat_record.hide_amounts),
+        parse_mode="HTML",
+    )
+
+
 def _cycle_header(chat: Chat, start_utc: datetime, end_utc: datetime, *, prefix: str) -> str:
     if chat.pay_day is None:
         start_local = to_local(start_utc, chat.timezone)
@@ -326,7 +369,7 @@ def _render_period_overview(
 
     saving = totals.get("saving", 0.0)
     withdrawal = totals.get("withdrawal", 0.0)
-    if saving > 0 or withdrawal > 0:
+    if not chat.hide_savings and (saving > 0 or withdrawal > 0):
         lines.append("")
         lines.append("🐷 Копилка:")
         if saving > 0:
@@ -350,21 +393,40 @@ def _render_today_block(pos: TodayPosition, currency: str, hide: bool) -> str:
     return f"{head}\nОсталось на сегодня: {money(pos.remaining, currency, hide)}"
 
 
+def _render_savings_block(budget, currency: str, hide: bool) -> str:
+    if (
+        budget.savings_balance <= 0
+        and budget.saving_total <= 0
+        and budget.withdrawal_total <= 0
+    ):
+        return "🐷 Накоплений пока нет."
+    lines = [f"🐷 Накоплено всего: {money(budget.savings_balance, currency, hide)}"]
+    if budget.saving_total > 0 or budget.withdrawal_total > 0:
+        lines.append("")
+        lines.append("В этом цикле:")
+        if budget.saving_total > 0:
+            lines.append(f"• Отложено: {money(budget.saving_total, currency, hide)}")
+        if budget.withdrawal_total > 0:
+            lines.append(f"• Возвращено: {money(budget.withdrawal_total, currency, hide)}")
+    return "\n".join(lines)
+
+
 def _render_budget_block(
     budget, currency: str, hide: bool,
     show_daily_plan: bool = True, show_breakdown: bool = True,
+    show_savings: bool = True,
 ) -> str:
     days_left = budget.days_remaining()
     daily_spent = budget.expense_total - budget.lump_total
     lines = [f"💰 Кошелёк: {money(budget.wallet_balance, currency, hide)}"]
-    if budget.savings_balance > 0:
+    if show_savings and budget.savings_balance > 0:
         lines.append(f"🐷 Накоплено: {money(budget.savings_balance, currency, hide)}")
 
     if show_breakdown:
         lines.append("")
         lines.append("В этом цикле:")
         lines.append(f"• Доход: +{money(budget.income_total, currency, hide)}")
-        if budget.saving_total > 0 or budget.withdrawal_total > 0:
+        if show_savings and (budget.saving_total > 0 or budget.withdrawal_total > 0):
             lines.append("• Копилка:")
             if budget.saving_total > 0:
                 lines.append(f"   – Отложено: {money(budget.saving_total, currency, hide)}")

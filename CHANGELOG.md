@@ -1,5 +1,18 @@
 # Changelog
 
+## [v_0.21.0] - 2026-06-13
+### Added
+- `/hidesavings on|off` — per-chat toggle that removes the savings jar from `/balance` and `/month` so a large accumulated balance next to a small daily allowance doesn't undercut the urge to save. When on, both the "🐷 Накоплено" balance line and the per-cycle "🐷 Копилка" / "• Копилка:" breakdown are dropped from those reports; the wallet figure is unchanged, since savings are still subtracted from it (the perpetual-balance math is untouched — this is purely a display toggle). Mirrors the `/hide` and `/silent` command shape; `/hidesavings` with no arg shows the current state. Migration `012_chats_hide_savings.sql` adds `hide_savings INTEGER NOT NULL DEFAULT 0` (schema_version → 12); `Chat.hide_savings`, `chat_repo.set_hide_savings`, defensive `_row_to_chat` read. Default off.
+- `/savings` — on-demand view of the savings jar alone: "🐷 Накоплено всего" plus, when there's activity this cycle, "В этом цикле: Отложено / Возвращено". Works regardless of `/hidesavings` (the point being to hide savings from the budget yet still glance at them when wanted) and respects `/hide` (amounts are spoilered when hiding is on). Renders "🐷 Накоплений пока нет." when the jar is empty.
+
+### Changed
+- `_render_budget_block` gains a `show_savings` flag (default true) gating the balance line and the cycle savings sub-paragraph; `cmd_balance`/`cmd_month` pass `show_savings=not chat.hide_savings`. `_render_period_overview` reads `chat.hide_savings` directly (as it already does for `hide_amounts`) to drop the "🐷 Копилка:" section. New `_render_savings_block` helper backs `/savings`.
+- `common.py` `HELP_TEXT` gains a `/savings` line in the reports section and a `/hidesavings on|off` line in the chat-settings section.
+- 7 new tests in `test_hide_savings.py` (migration v12, `set_hide_savings` persistence + default, budget block hides both savings views when off, period overview hides Копилка, savings block renders balance + cycle / hides zero cycle lines / empty case). 195 → 202.
+
+### Why this release
+Driven by daily family use: a 100k savings jar shown next to "5000 left for 10 days" reads as reassurance rather than a reason to economize. Hiding savings from the budget — while keeping the math intact and a dedicated `/savings` command — separates the spending wallet from the jar. Latest of the display-modes group (after spoilers and silent).
+
 ## [v_0.20.0] - 2026-06-12
 ### Fixed
 - Balance/report breakdown silently omitted withdrawals. `_render_budget_block`'s "В этом цикле" section listed income, savings-out and spending but never `withdrawal_total`, so once a chat had any "возврат из накоплений" the listed lines no longer reconciled with the wallet figure (e.g. saved 5000, returned 2500 → "🐷 Накоплено: 2500" but the breakdown only showed "−5000"). The savings rows are now a grouped "• Копилка:" sub-paragraph showing both "Отложено" and "Возвращено", so the arithmetic visibly adds up (income +returned −saved −spent = wallet).

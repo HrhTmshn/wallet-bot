@@ -23,6 +23,7 @@ class Chat:
     max_daily_plan: float | None = None
     hide_amounts: bool = False
     silent: bool = False
+    hide_savings: bool = False
 
 
 @dataclass(frozen=True)
