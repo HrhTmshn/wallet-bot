@@ -8,7 +8,8 @@ from wallet.storage import chat_repo
 from wallet.storage.db import migrations_dir, run_migrations
 from wallet.telegram.format import NBSP, esc, hide_money
 from wallet.telegram.routers.reports import _render_budget_block
-from wallet.telegram.routers.text import _render_preview_text
+from wallet.telegram.routers.text import _build_preview_view, _render_preview_text
+from wallet.telegram.routers.transactions import _render_add_confirm
 from wallet.telegram.routers.tx_edit import _render_row
 
 WHEN = datetime(2026, 6, 3, 12, 0, tzinfo=timezone.utc)
@@ -106,3 +107,27 @@ def test_preview_text_escapes_category_and_spoilers_amount():
     out = _render_preview_text([item], "UAH", 0.9, hide=True)
     assert "A &amp; &lt;B&gt;" in out  # escaped, no raw < or &
     assert "<tg-spoiler>76.00 UAH</tg-spoiler>" in out
+
+
+def _active(hide: bool):
+    conn = _conn()
+    ch = chat_repo.create_pending(conn, 1234, "private", "T")
+    chat_repo.set_status(conn, ch.id, "active")
+    return conn, chat_repo.set_hide_amounts(conn, ch.id, hide)
+
+
+def test_ai_preview_shows_amount_even_when_hidden():
+    # Превью записи всегда открыто, даже при /hide on (мама верифицирует парсинг).
+    conn, chat = _active(True)
+    tx_dicts = [ParsedTransaction(kind="expense", amount=100.0, category_name="Еда").model_dump(mode="json")]
+    text, _ = _build_preview_view(1, tx_dicts, 0.95, conn, chat)
+    assert "<tg-spoiler>" not in text
+    assert "100.00" in text
+
+
+def test_add_confirm_shows_amount_even_when_hidden():
+    conn, chat = _active(True)
+    data = {"kind": "expense", "category_name": "Еда", "currency": "UAH"}
+    text, _ = _render_add_confirm(data, 100.0, False, chat, conn)
+    assert "<tg-spoiler>" not in text
+    assert "100.00" in text

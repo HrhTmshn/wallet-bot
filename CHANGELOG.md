@@ -1,5 +1,14 @@
 # Changelog
 
+## [v_0.23.0] - 2026-06-13
+### Changed
+- `/hide on` no longer spoilers amounts in the **record preview**. When recording (text/voice/receipt) the "распознал → подтверди" message — and the `/add` confirm step — now always shows amounts in the clear, so they can be verified against what the bot parsed without tapping to reveal. After [Подтвердить]/[Сохранить], the resulting message hides the amount under a spoiler as before, and `/balance`, `/savings`, `/month`, `/transactions` and edit cards keep spoilering. Rationale (family feedback): on a crowded bus the current entry is glanced anyway, but scrolling back through confirmed history stays private.
+- Implementation: preview renderers now pass a fixed `hide=False` instead of `chat.hide_amounts` — `_build_preview_view` (+ `_compute_warning` gained an explicit `hide` param) in `text.py`, and `_render_add_confirm` in `transactions.py`. Post-confirm/post-save rendering is unchanged (still `chat.hide_amounts`). No new column, command, or dependency.
+- 2 new tests in `test_spoiler.py` (AI preview and `/add` confirm show the amount even when `hide_amounts=True`). 212 → 214.
+
+### Why this release
+Direct prod feedback: spoilers are great for not flashing a 100k savings balance in public, but forcing a tap on every single entry just to check the bot parsed the receipt/voice correctly was friction. Splitting "live preview" (always visible) from "settled history" (spoilered) keeps both the privacy and the verification.
+
 ## [v_0.22.0] - 2026-06-13
 ### Added
 - `--debug` flag (or `WALLET_DEBUG=1/true/yes/on` env) for the dev bot. When on, logging runs at DEBUG and a separate `logs/wallet.debug.log` (rotating 5 MB × 3) captures a full trace: every incoming update (messages, button taps — chat/user/content), every outgoing Telegram API call (method, chat, reply text, button count), AI intake input + extracted result (provider used, confidence, transaction count/kinds), voice transcripts, and `/add` FSM transitions. Purpose: make dev smoke tests verifiable from logs (previously reports/settings commands and button presses left no trace). Off by default — prod is unchanged (INFO, no debug file, no message content logged).

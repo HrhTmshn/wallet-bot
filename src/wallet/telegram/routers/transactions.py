@@ -256,7 +256,7 @@ def _render_add_confirm(
     data: dict, amount: float, is_lump: bool, chat: Chat, conn: sqlite3.Connection
 ) -> tuple[str, InlineKeyboardMarkup]:
     kind = data["kind"]
-    hide = chat.hide_amounts
+    hide = False  # превью записи всегда открыто (верификация); спойлер — после Сохранить
     flag = " [разовая]" if (kind == "expense" and is_lump) else ""
     lines = [
         "Подтверди:",

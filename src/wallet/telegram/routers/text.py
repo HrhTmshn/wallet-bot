@@ -739,6 +739,11 @@ async def _render_preview(
             pass
 
 
+# Превью записи всегда показывает суммы открыто — мама верифицирует, что бот
+# верно распарсил чек/голос/текст. Спойлер включается только после подтверждения.
+_PREVIEW_HIDE = False
+
+
 def _build_preview_view(
     pid: int,
     tx_dicts: list[dict],
@@ -747,14 +752,14 @@ def _build_preview_view(
     chat: Chat,
 ) -> tuple[str, InlineKeyboardMarkup]:
     items = [ParsedTransaction.model_validate(d) for d in tx_dicts]
-    warning = _compute_warning(items, conn, chat)
+    warning = _compute_warning(items, conn, chat, _PREVIEW_HIDE)
     check = check_conservation(
         conn, chat.id, chat.timezone, chat.pay_day,
         [(t.kind, t.amount) for t in items],
     )
-    block = None if check.ok else _block_msg(check, chat.currency, chat.hide_amounts)
+    block = None if check.ok else _block_msg(check, chat.currency, _PREVIEW_HIDE)
     text = _render_preview_text(
-        items, chat.currency, confidence, warning, block, chat.hide_amounts
+        items, chat.currency, confidence, warning, block, _PREVIEW_HIDE
     )
     kb = _build_confirm_keyboard(items, pid, allow_confirm=check.ok)
     return text, kb
@@ -769,7 +774,7 @@ def _block_msg(check: ConservationCheck, currency: str, hide: bool) -> str:
 
 
 def _compute_warning(
-    items: list[ParsedTransaction], conn: sqlite3.Connection, chat: Chat
+    items: list[ParsedTransaction], conn: sqlite3.Connection, chat: Chat, hide: bool
 ) -> str | None:
     expense_daily = sum(
         t.amount for t in items if t.kind == "expense" and not t.is_lump_sum
@@ -782,7 +787,6 @@ def _compute_warning(
     )
     if not check.over:
         return None
-    hide = chat.hide_amounts
     spent = hide_money(f"{check.today_spent:.2f} {chat.currency}", hide)
     after = hide_money(f"{check.today_after:.2f}", hide)
     target = hide_money(f"{check.target_day:.2f}", hide)
