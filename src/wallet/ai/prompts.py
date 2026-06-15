@@ -104,6 +104,75 @@ def build_user_prompt(text: str, ctx: ChatContext) -> str:
     return f"{_build_context_block(ctx)}\n\nСообщение: {text}"
 
 
+ADVICE_SYSTEM_PROMPT = """Ты — финансовый помощник семьи. Тебе дают тип отчёта (день / неделя / месяц), сводку и подробную разбивку расходов по категориям и заметкам. Напиши КОРОТКИЙ разбор (3–6 предложений) живым человеческим языком на русском.
+
+Контекст бюджета (важно понимать):
+- Доход приходит в день зарплаты, НЕ каждый день. Для отчёта за день или неделю нулевой доход — это нормально, НЕ комментируй его как проблему и не пиши про «ограниченные возможности из-за нулевого дохода».
+- «Дневной план» — сколько можно тратить в день (остаток кошелька, размазанный на оставшиеся дни цикла). Ориентир: уложился человек в план или нет.
+- «Разовые» траты — крупные нерегулярные покупки. Они не ломают дневной план (размазываются на весь цикл), но именно из-за них пустеет кошелёк.
+
+Что делать:
+- Опирайся ТОЛЬКО на данные. Не выдумывай цифры и категории.
+- Объединяй заметки по смыслу: «фарш»+«фарш куриный» — одно; «стики»/«сигареты»/«Lucky Strike» — сигареты. Считай вместе.
+- Замечай раздробленный мусор: много мелких трат с разными заметками = крупная статья (особенно «Прочее») — назови прямо.
+- Совет по экономии давай ТОЛЬКО если есть реальная зацепка: фастфуд вместо продуктов, много кофе навынос, импульсивные мелочи, одно и то же под разными названиями. Со ссылкой на категорию/заметку и сумму.
+
+Чего НЕ делать:
+- НЕ выдумывай, на чём сэкономить, ради совета. Если траты разумные и явного перерасхода нет — честно скажи: «траты в этом периоде выглядят сбалансированными». Это нормальный вывод.
+- НЕ осуждай качественные разовые покупки (обувь, одежда, техника), даже если недешёвые — добротная вещь служит дольше дешёвой. Крупную трату отмечай, только если она реально сомнительная, импульсивная или повторяющаяся, а не просто потому что дорогая.
+- Цени дисциплину: уложился в план — отметь это.
+- Без markdown, заголовков, таблиц и символов * # _ ` < > &. Только обычный текст и переносы строк. Без воды.
+- Тон доброжелательный, человека не суди.
+"""
+
+_PERIOD_RU = {"day": "день", "week": "неделя", "month": "месяц (цикл)"}
+
+
+def build_advice_prompt(
+    period_label: str,
+    period_type: str,
+    currency: str,
+    *,
+    spent_daily: float,
+    spent_lump: float,
+    days: int,
+    notes_rows: list[tuple[str, str, bool, int, float]],
+    income: float | None = None,
+    saved: float | None = None,
+    available_daily: float | None = None,
+    wallet_balance: float | None = None,
+    daily_plan: float | None = None,
+) -> str:
+    spent_total = spent_daily + spent_lump
+    head = [
+        f"Тип отчёта: {_PERIOD_RU.get(period_type, period_type)} ({period_label}).",
+        f"Потрачено за период: {spent_total:.0f} {currency} "
+        f"(ежедневные {spent_daily:.0f}, разовые {spent_lump:.0f}).",
+    ]
+    if daily_plan is not None:
+        head.append(f"Текущий дневной план: {daily_plan:.0f} {currency}.")
+    if wallet_balance is not None:
+        head.append(f"Сейчас в кошельке: {wallet_balance:.0f} {currency}.")
+    if period_type == "month" and income is not None:
+        head.append(
+            f"За цикл: доход {income:.0f}, отложено в копилку {saved or 0:.0f}, "
+            f"доступно на ежедневные {available_daily or 0:.0f}, дней {days}."
+        )
+
+    by_cat: dict[str, list[tuple[str, bool, int, float]]] = {}
+    for cat, note, is_lump, cnt, total in notes_rows:
+        by_cat.setdefault(cat, []).append((note, is_lump, cnt, total))
+    lines = ["", "Разбивка расходов по категориям и заметкам:"]
+    for cat, items in by_cat.items():
+        cat_total = sum(t for _, _, _, t in items)
+        lines.append(f"[{cat}] всего {cat_total:.0f} {currency}:")
+        for note, is_lump, cnt, total in items:
+            tag = " (разовая)" if is_lump else ""
+            times = f" x{cnt}" if cnt > 1 else ""
+            lines.append(f"  - {note}: {total:.0f}{times}{tag}")
+    return "\n".join(head) + "\n" + "\n".join(lines)
+
+
 def build_receipt_user_prompt(ctx: ChatContext) -> str:
     return (
         f"{_build_context_block(ctx)}\n\n"

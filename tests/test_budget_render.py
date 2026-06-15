@@ -50,7 +50,7 @@ def test_withdrawal_shown_in_savings_group():
 def test_spending_grouped():
     out = _render_budget_block(_budget(), "UAH", False)
     assert "• Траты:" in out
-    assert "Крупные:" in out
+    assert "Разовые:" in out
     assert "Ежедневные:" in out
 
 

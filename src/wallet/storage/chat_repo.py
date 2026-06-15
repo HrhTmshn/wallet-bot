@@ -12,6 +12,11 @@ def get_by_tg_id(conn: sqlite3.Connection, telegram_chat_id: int) -> Chat | None
     return _row_to_chat(row) if row else None
 
 
+def get_by_id(conn: sqlite3.Connection, chat_id: int) -> Chat | None:
+    row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return _row_to_chat(row) if row else None
+
+
 def create_pending(
     conn: sqlite3.Connection,
     telegram_chat_id: int,
@@ -140,6 +145,13 @@ def set_hide_savings(
     return _row_to_chat(row) if row else None
 
 
+def set_chart_theme(conn: sqlite3.Connection, chat_id: int, theme: str) -> Chat | None:
+    with conn:
+        conn.execute("UPDATE chats SET chart_theme = ? WHERE id = ?", (theme, chat_id))
+    row = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return _row_to_chat(row) if row else None
+
+
 def delete_by_tg_id(conn: sqlite3.Connection, telegram_chat_id: int) -> bool:
     with conn:
         cur = conn.execute(
@@ -164,4 +176,5 @@ def _row_to_chat(row: sqlite3.Row) -> Chat:
         hide_amounts=bool(row["hide_amounts"]) if "hide_amounts" in row.keys() else False,
         silent=bool(row["silent"]) if "silent" in row.keys() else False,
         hide_savings=bool(row["hide_savings"]) if "hide_savings" in row.keys() else False,
+        chart_theme=row["chart_theme"] if "chart_theme" in row.keys() else "light",
     )

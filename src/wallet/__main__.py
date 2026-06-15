@@ -4,10 +4,10 @@ import os
 import sys
 from pathlib import Path
 
-from wallet.ai.gemini_provider import GeminiIntentExtractor
-from wallet.ai.groq_provider import GroqIntentExtractor
+from wallet.ai.gemini_provider import GeminiAdviceGenerator, GeminiIntentExtractor
+from wallet.ai.groq_provider import GroqAdviceGenerator, GroqIntentExtractor
 from wallet.ai.receipt_provider import GeminiReceiptParser
-from wallet.ai.router import FallbackIntentExtractor
+from wallet.ai.router import FallbackAdviceGenerator, FallbackIntentExtractor
 from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
 from wallet.infra import secrets, single_instance
@@ -74,8 +74,15 @@ def main() -> int:
         )
         transcriber = GroqWhisperTranscriber(api_key=cfg.groq_api_key)
         receipt_parser = GeminiReceiptParser(api_key=cfg.google_ai_studio_api_key)
+        advice_generator = FallbackAdviceGenerator(
+            primary=GroqAdviceGenerator(api_key=cfg.groq_api_key),
+            fallback=GeminiAdviceGenerator(api_key=cfg.google_ai_studio_api_key),
+        )
 
-        bot = WalletBot(cfg, conn, extractor, transcriber, receipt_parser, debug=debug)
+        bot = WalletBot(
+            cfg, conn, extractor, transcriber, receipt_parser, advice_generator,
+            debug=debug,
+        )
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
 
         try:

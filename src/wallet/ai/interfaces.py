@@ -15,6 +15,10 @@ class ReceiptParser(Protocol):
     async def parse(self, image: bytes, mime: str, ctx: ChatContext) -> ExtractedIntent: ...
 
 
+class AdviceGenerator(Protocol):
+    async def advise(self, payload: str) -> str: ...
+
+
 class AIProviderError(Exception):
     pass
 

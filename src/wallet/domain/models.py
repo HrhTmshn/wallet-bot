@@ -24,6 +24,7 @@ class Chat:
     hide_amounts: bool = False
     silent: bool = False
     hide_savings: bool = False
+    chart_theme: str = "light"
 
 
 @dataclass(frozen=True)

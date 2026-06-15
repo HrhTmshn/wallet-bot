@@ -3,7 +3,12 @@ import sqlite3
 
 from aiogram import Bot, Dispatcher
 
-from wallet.ai.interfaces import IntentExtractor, ReceiptParser, TranscriptionProvider
+from wallet.ai.interfaces import (
+    AdviceGenerator,
+    IntentExtractor,
+    ReceiptParser,
+    TranscriptionProvider,
+)
 from wallet.config import Config
 from wallet.infra.log import get_logger
 from wallet.telegram.middlewares.auth import AuthMiddleware
@@ -12,6 +17,7 @@ from wallet.telegram.middlewares.debug_trace import (
     DebugOutgoingMiddleware,
 )
 from wallet.telegram.middlewares.silent import SilentSessionMiddleware
+from wallet.telegram.scheduler import ReportScheduler
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import common as common_router
@@ -31,6 +37,7 @@ class WalletBot:
         extractor: IntentExtractor,
         transcriber: TranscriptionProvider,
         receipt_parser: ReceiptParser,
+        advice_generator: AdviceGenerator,
         debug: bool = False,
     ):
         self.cfg = cfg
@@ -38,6 +45,7 @@ class WalletBot:
         self.extractor = extractor
         self.transcriber = transcriber
         self.receipt_parser = receipt_parser
+        self.advice_generator = advice_generator
         self.bot = Bot(token=cfg.telegram_bot_token)
         if debug:
             self.bot.session.middleware(DebugOutgoingMiddleware())
@@ -55,6 +63,7 @@ class WalletBot:
         self.dp.include_router(reports_router.router)
         self.dp.include_router(text_router.router)
         self.dp.include_router(common_router.router)
+        self.scheduler = ReportScheduler(self.bot, conn, advice_generator)
         self._polling_task: asyncio.Task | None = None
 
     async def run(self) -> None:
@@ -73,8 +82,10 @@ class WalletBot:
                 extractor=self.extractor,
                 transcriber=self.transcriber,
                 receipt_parser=self.receipt_parser,
+                advice_generator=self.advice_generator,
             )
         )
+        self.scheduler.start()
         try:
             await self._polling_task
         except asyncio.CancelledError:
@@ -82,6 +93,7 @@ class WalletBot:
 
     async def shutdown(self) -> None:
         logger.info("shutdown requested")
+        await self.scheduler.stop()
         if self._polling_task is not None and not self._polling_task.done():
             self._polling_task.cancel()
             try:

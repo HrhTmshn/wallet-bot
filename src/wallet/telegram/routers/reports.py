@@ -5,6 +5,7 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from wallet.ai.interfaces import AdviceGenerator
 from wallet.domain.budget import TodayPosition, build_cycle_budget, today_position
 from wallet.domain.models import Chat
 from wallet.infra.clock import (
@@ -14,9 +15,12 @@ from wallet.infra.clock import (
     today_bounds_utc,
     week_bounds_utc,
 )
+from wallet.infra.log import get_logger
 from wallet.storage import chat_repo, transaction_repo
+from wallet.telegram import charts, report_sender
 from wallet.telegram.format import esc, hide_money, money
 
+logger = get_logger("reports")
 router = Router(name="reports")
 
 _KIND_LABELS = {
@@ -301,6 +305,138 @@ async def cmd_savings(message: Message, conn: sqlite3.Connection, chat_record: C
     )
 
 
+_CHART_PERIODS = {
+    "day": "day", "день": "day", "сегодня": "day", "d": "day",
+    "week": "week", "неделя": "week", "w": "week",
+    "month": "month", "месяц": "month", "цикл": "month", "m": "month",
+}
+
+
+def _parse_chart_args(raw: str | None) -> tuple[str, int]:
+    period, back = "month", 0
+    for tok in (raw or "").lower().split():
+        if tok in _CHART_PERIODS:
+            period = _CHART_PERIODS[tok]
+        elif tok.isdigit():
+            back = int(tok)
+    return period, back
+
+
+@router.message(Command("chart"))
+async def cmd_chart(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+    advice_generator: AdviceGenerator,
+) -> None:
+    period, back = _parse_chart_args(command.args)
+    sent = await report_sender.send_report(
+        message.bot, conn, chat_record, period, back, advice_generator
+    )
+    if not sent:
+        _, _, label = charts.period_bounds(chat_record, period, back)
+        await message.answer(f"За период {label} расходов нет — графика не будет.")
+
+
+_AUTOREPORT_WHEN = {
+    "day": "каждый день",
+    "week": "каждый понедельник (за прошлую неделю)",
+    "month": "в начале цикла — день зарплаты или 1-е (за прошлый цикл)",
+}
+_AUTOREPORT_LABEL = {"day": "день", "week": "неделя", "month": "месяц"}
+
+
+def _fmt_schedule(rows: list[tuple[str, int, int]]) -> str:
+    return "\n".join(
+        f"• {_AUTOREPORT_LABEL.get(p, p)} — {h:02d}:{m:02d}" for p, h, m in rows
+    )
+
+
+def _parse_hhmm(s: str) -> tuple[int, int] | None:
+    hh, sep, mm = s.partition(":")
+    if not sep or not (hh.isdigit() and mm.isdigit()):
+        return None
+    h, m = int(hh), int(mm)
+    return (h, m) if 0 <= h <= 23 and 0 <= m <= 59 else None
+
+
+@router.message(Command("autoreport"))
+async def cmd_autoreport(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    from wallet.storage import report_repo
+
+    args = (command.args or "").strip().lower().split()
+    if not args:
+        rows = report_repo.list_for_chat(conn, chat_record.id)
+        if rows:
+            await message.answer(
+                "Авто-отчёты включены:\n" + _fmt_schedule(rows)
+                + "\n\nВыключить один: /autoreport <период> off; все: /autoreport off"
+            )
+        else:
+            await message.answer(
+                "Авто-отчёты выключены (по умолчанию).\n\n"
+                "Включить: /autoreport day|week|month ЧЧ:ММ\n"
+                "Например: /autoreport month 21:00 — в день зарплаты в 21:00 за прошлый цикл.\n"
+                "Можно включить только нужные периоды, каждый со своим временем."
+            )
+        return
+
+    if args[0] == "off":
+        report_repo.disable_all(conn, chat_record.id)
+        await message.answer("Все авто-отчёты выключены.")
+        return
+
+    period = _CHART_PERIODS.get(args[0])
+    if period is None:
+        await message.answer("Период: day, week или month. Например: /autoreport month 21:00")
+        return
+    if len(args) < 2:
+        await message.answer(f"Укажи время или off. Например: /autoreport {args[0]} 21:00")
+        return
+    if args[1] == "off":
+        report_repo.disable(conn, chat_record.id, period)
+        await message.answer(f"Авто-отчёт «{_AUTOREPORT_LABEL[period]}» выключен.")
+        return
+
+    hm = _parse_hhmm(args[1])
+    if hm is None:
+        await message.answer("Время в формате ЧЧ:ММ, например 21:00.")
+        return
+    report_repo.set_schedule(conn, chat_record.id, period, hm[0], hm[1])
+    await message.answer(
+        f"Готово: отчёт «{_AUTOREPORT_LABEL[period]}» будет приходить "
+        f"{_AUTOREPORT_WHEN[period]} в {hm[0]:02d}:{hm[1]:02d}."
+    )
+
+
+@router.message(Command("charttheme"))
+async def cmd_charttheme(
+    message: Message,
+    command: CommandObject,
+    conn: sqlite3.Connection,
+    chat_record: Chat,
+) -> None:
+    arg = (command.args or "").strip().lower()
+    if arg in ("light", "светлая", "светлый"):
+        chat_repo.set_chart_theme(conn, chat_record.id, "light")
+        await message.answer("Тема графиков: светлая.")
+        return
+    if arg in ("dark", "тёмная", "темная", "тёмный", "темный"):
+        chat_repo.set_chart_theme(conn, chat_record.id, "dark")
+        await message.answer("Тема графиков: тёмная.")
+        return
+    await message.answer(
+        f"Тема графиков сейчас: {chat_record.chart_theme}.\n"
+        "Переключить: /charttheme light или /charttheme dark"
+    )
+
+
 def _cycle_header(chat: Chat, start_utc: datetime, end_utc: datetime, *, prefix: str) -> str:
     if chat.pay_day is None:
         start_local = to_local(start_utc, chat.timezone)
@@ -435,7 +571,7 @@ def _render_budget_block(
         if budget.lump_total > 0 or daily_spent > 0:
             lines.append("• Траты:")
             if budget.lump_total > 0:
-                lines.append(f"   – Крупные: {money(budget.lump_total, currency, hide)}")
+                lines.append(f"   – Разовые: {money(budget.lump_total, currency, hide)}")
             if daily_spent > 0:
                 lines.append(f"   – Ежедневные: {money(daily_spent, currency, hide)}")
 

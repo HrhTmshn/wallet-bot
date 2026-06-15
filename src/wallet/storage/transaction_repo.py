@@ -237,6 +237,92 @@ def aggregate_by_category(
     return [(r["name"], r["kind"], float(r["total"])) for r in rows]
 
 
+def wallet_balance_asof(
+    conn: sqlite3.Connection, chat_id: int, at_utc: datetime
+) -> float:
+    """Вечный баланс кошелька на момент времени (все операции с occurred_at <= at_utc)."""
+    row = conn.execute(
+        """SELECT COALESCE(SUM(
+                CASE kind
+                    WHEN 'income' THEN amount
+                    WHEN 'withdrawal' THEN amount
+                    WHEN 'saving' THEN -amount
+                    WHEN 'expense' THEN -amount
+                    ELSE 0
+                END), 0) AS bal
+           FROM transactions
+           WHERE chat_id = ? AND occurred_at <= ?""",
+        (chat_id, at_utc.isoformat(timespec="seconds")),
+    ).fetchone()
+    return float(row["bal"])
+
+
+def aggregate_expense_split(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> list[tuple[str, float, float]]:
+    """Расходы по категориям, расщеплённые на ежедневные/разовые.
+
+    Возвращает [(category_name, daily_sum, lump_sum), ...] по убыванию суммы.
+    """
+    rows = conn.execute(
+        """SELECT c.name AS name,
+                  COALESCE(SUM(CASE WHEN t.is_lump_sum = 0 THEN t.amount ELSE 0 END), 0) AS daily,
+                  COALESCE(SUM(CASE WHEN t.is_lump_sum = 1 THEN t.amount ELSE 0 END), 0) AS lump
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           WHERE t.chat_id = ? AND t.kind = 'expense'
+             AND t.occurred_at >= ? AND t.occurred_at < ?
+           GROUP BY c.name
+           ORDER BY (daily + lump) DESC""",
+        (
+            chat_id,
+            start_utc.isoformat(timespec="seconds"),
+            end_utc.isoformat(timespec="seconds"),
+        ),
+    ).fetchall()
+    return [(r["name"], float(r["daily"]), float(r["lump"])) for r in rows]
+
+
+def aggregate_notes_for_advice(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> list[tuple[str, str, bool, int, float]]:
+    """Сгруппированные заметки расходов для AI-совета.
+
+    [(category, note, is_lump, count, total), ...]: заметки нормализованы по
+    LOWER(note), но возвращается «представительный» оригинал. Сортировка по
+    категории, внутри — по сумме убыв. Передаётся целиком (AI видит весь хвост,
+    включая раздробленный мусор), без обрезки до топ-N.
+    """
+    rows = conn.execute(
+        """SELECT c.name AS category,
+                  COALESCE(NULLIF(TRIM(t.note), ''), '(без заметки)') AS note,
+                  t.is_lump_sum AS is_lump,
+                  COUNT(*) AS cnt,
+                  COALESCE(SUM(t.amount), 0) AS total
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           WHERE t.chat_id = ? AND t.kind = 'expense'
+             AND t.occurred_at >= ? AND t.occurred_at < ?
+           GROUP BY c.name, LOWER(COALESCE(NULLIF(TRIM(t.note), ''), '(без заметки)')), t.is_lump_sum
+           ORDER BY c.name, total DESC""",
+        (
+            chat_id,
+            start_utc.isoformat(timespec="seconds"),
+            end_utc.isoformat(timespec="seconds"),
+        ),
+    ).fetchall()
+    return [
+        (r["category"], r["note"], bool(r["is_lump"]), int(r["cnt"]), float(r["total"]))
+        for r in rows
+    ]
+
+
 def sum_lump_in_period(
     conn: sqlite3.Connection,
     chat_id: int,

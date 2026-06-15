@@ -4,7 +4,7 @@ import groq
 from pydantic import ValidationError
 
 from wallet.ai.interfaces import AIBadResponse, AIProviderError, AIRateLimited
-from wallet.ai.prompts import SYSTEM_PROMPT, build_user_prompt
+from wallet.ai.prompts import ADVICE_SYSTEM_PROMPT, SYSTEM_PROMPT, build_user_prompt
 from wallet.ai.schemas import ChatContext, ExtractedIntent
 from wallet.infra.log import get_logger
 
@@ -62,3 +62,32 @@ class GroqIntentExtractor:
         if not content:
             raise AIBadResponse("empty response from groq")
         return content
+
+
+class GroqAdviceGenerator:
+    """Свободный текст-совет (без json-mode). Один вызов на отчёт, не на сообщение."""
+
+    def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
+        self._client = groq.AsyncGroq(api_key=api_key)
+        self._model = model
+
+    async def advise(self, payload: str) -> str:
+        try:
+            resp = await self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": ADVICE_SYSTEM_PROMPT},
+                    {"role": "user", "content": payload},
+                ],
+                temperature=0.4,
+            )
+        except groq.RateLimitError as e:
+            raise AIRateLimited(str(e)) from e
+        except (groq.APIConnectionError, groq.APITimeoutError) as e:
+            raise AIRateLimited(f"transient: {e}") from e
+        except groq.APIError as e:
+            raise AIProviderError(str(e)) from e
+        content = resp.choices[0].message.content if resp.choices else None
+        if not content:
+            raise AIBadResponse("empty advice from groq")
+        return content.strip()
