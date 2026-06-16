@@ -17,6 +17,7 @@ from wallet.ai.interfaces import (
     AIRateLimited,
     IntentExtractor,
     ReceiptParser,
+    SearchFilterExtractor,
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
@@ -30,6 +31,7 @@ from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, pending_repo, transaction_repo
 from wallet.telegram.format import esc, hide_money
+from wallet.telegram.routers.find import maybe_handle_find_reply
 from wallet.telegram.routers.tx_edit import maybe_handle_tx_edit_reply
 
 logger = get_logger("router.text")
@@ -56,6 +58,7 @@ async def on_free_text(
     conn: sqlite3.Connection,
     chat_record: Chat,
     extractor: IntentExtractor,
+    search_extractor: SearchFilterExtractor,
 ) -> None:
     text = (message.text or "").strip()
     if not text:
@@ -65,6 +68,9 @@ async def on_free_text(
         return
 
     if await _maybe_handle_category_reply(message, text, conn, chat_record):
+        return
+
+    if await maybe_handle_find_reply(message, text, conn, chat_record, search_extractor):
         return
 
     if len(text) > MAX_INPUT_CHARS:
@@ -84,6 +90,7 @@ async def on_free_voice(
     chat_record: Chat,
     extractor: IntentExtractor,
     transcriber: TranscriptionProvider,
+    search_extractor: SearchFilterExtractor,
     bot: Bot,
 ) -> None:
     voice = message.voice
@@ -124,6 +131,9 @@ async def on_free_voice(
         return
 
     if await _maybe_handle_category_reply(message, transcript, conn, chat_record):
+        return
+
+    if await maybe_handle_find_reply(message, transcript, conn, chat_record, search_extractor):
         return
 
     await _run_intake_pipeline(

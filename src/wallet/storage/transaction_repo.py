@@ -1,7 +1,12 @@
 import sqlite3
 from datetime import datetime
 
-from wallet.domain.models import Transaction, TransactionKind, TransactionSource
+from wallet.domain.models import (
+    Transaction,
+    TransactionFilter,
+    TransactionKind,
+    TransactionSource,
+)
 from wallet.infra.clock import now_utc
 
 
@@ -88,6 +93,63 @@ def list_recent(
 def count_for_chat(conn: sqlite3.Connection, chat_id: int) -> int:
     row = conn.execute(
         "SELECT COUNT(*) AS n FROM transactions WHERE chat_id = ?", (chat_id,)
+    ).fetchone()
+    return int(row["n"])
+
+
+def _filters_where(chat_id: int, flt: TransactionFilter) -> tuple[str, list]:
+    sql = " WHERE chat_id = ?"
+    params: list = [chat_id]
+    if flt.note_keywords:
+        clauses = []
+        for kw in flt.note_keywords:
+            clauses.append("pylower(note) LIKE pylower(?)")
+            params.append(f"%{kw}%")
+        sql += " AND note IS NOT NULL AND (" + " OR ".join(clauses) + ")"
+    if flt.amount_min is not None:
+        sql += " AND amount >= ?"
+        params.append(flt.amount_min)
+    if flt.amount_max is not None:
+        sql += " AND amount <= ?"
+        params.append(flt.amount_max)
+    if flt.date_start is not None:
+        sql += " AND occurred_at >= ?"
+        params.append(flt.date_start.isoformat(timespec="seconds"))
+    if flt.date_end is not None:
+        sql += " AND occurred_at < ?"
+        params.append(flt.date_end.isoformat(timespec="seconds"))
+    if flt.category_name:
+        sql += " AND category_id IN (SELECT id FROM categories WHERE chat_id = ? AND name = ?)"
+        params.extend([chat_id, flt.category_name])
+    if flt.kind:
+        sql += " AND kind = ?"
+        params.append(flt.kind)
+    return sql, params
+
+
+def list_by_filters(
+    conn: sqlite3.Connection,
+    chat_id: int,
+    flt: TransactionFilter,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> list[Transaction]:
+    where, params = _filters_where(chat_id, flt)
+    sql = (
+        "SELECT * FROM transactions" + where
+        + " ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?"
+    )
+    rows = conn.execute(sql, [*params, limit, offset]).fetchall()
+    return [_row_to_transaction(r) for r in rows]
+
+
+def count_by_filters(
+    conn: sqlite3.Connection, chat_id: int, flt: TransactionFilter
+) -> int:
+    where, params = _filters_where(chat_id, flt)
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions" + where, params
     ).fetchone()
     return int(row["n"])
 
@@ -366,6 +428,27 @@ def top_note_category_mappings(
 
     sorted_mappings = sorted(best.items(), key=lambda x: x[1][1], reverse=True)
     return [(note, cat) for note, (cat, _) in sorted_mappings[:limit]]
+
+
+def distinct_notes(
+    conn: sqlite3.Connection, chat_id: int, *, limit: int = 40
+) -> list[tuple[str, str]]:
+    """Самые частые уникальные заметки (оригинальное написание) + их категория.
+
+    Для «заземления» поискового AI: видя реальные заметки, он подбирает точные
+    написания (включая опечатки, как они записаны) и не путает заметку с категорией.
+    """
+    rows = conn.execute(
+        """SELECT t.note AS note, c.name AS category, COUNT(*) AS cnt
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           WHERE t.chat_id = ? AND t.note IS NOT NULL AND TRIM(t.note) != ''
+           GROUP BY t.note, c.name
+           ORDER BY cnt DESC, t.note
+           LIMIT ?""",
+        (chat_id, limit),
+    ).fetchall()
+    return [(r["note"], r["category"]) for r in rows]
 
 
 def sum_today_non_lump(

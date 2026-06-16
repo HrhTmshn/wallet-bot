@@ -4,8 +4,14 @@ import groq
 from pydantic import ValidationError
 
 from wallet.ai.interfaces import AIBadResponse, AIProviderError, AIRateLimited
-from wallet.ai.prompts import ADVICE_SYSTEM_PROMPT, SYSTEM_PROMPT, build_user_prompt
-from wallet.ai.schemas import ChatContext, ExtractedIntent
+from wallet.ai.prompts import (
+    ADVICE_SYSTEM_PROMPT,
+    SEARCH_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    build_search_prompt,
+    build_user_prompt,
+)
+from wallet.ai.schemas import ChatContext, ExtractedIntent, SearchFilter
 from wallet.infra.log import get_logger
 
 logger = get_logger("ai.groq")
@@ -58,6 +64,56 @@ class GroqIntentExtractor:
         except groq.APIError as e:
             raise AIProviderError(str(e)) from e
 
+        content = resp.choices[0].message.content if resp.choices else None
+        if not content:
+            raise AIBadResponse("empty response from groq")
+        return content
+
+
+class GroqSearchFilterExtractor:
+    def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
+        self._client = groq.AsyncGroq(api_key=api_key)
+        self._model = model
+
+    async def extract_filter(self, text: str, ctx: ChatContext) -> SearchFilter:
+        messages = [
+            {"role": "system", "content": SEARCH_SYSTEM_PROMPT},
+            {"role": "user", "content": build_search_prompt(text, ctx)},
+        ]
+        content = await self._chat(messages)
+        try:
+            return SearchFilter.model_validate_json(content)
+        except ValidationError as e:
+            logger.warning("search schema mismatch, retrying with hint: %s", e)
+            messages.append({"role": "assistant", "content": content})
+            messages.append({
+                "role": "user",
+                "content": (
+                    "Предыдущий ответ не прошёл валидацию. "
+                    "Верни СТРОГО валидный JSON по схеме SearchFilter, ничего лишнего. "
+                    f"Ошибка: {e.errors()[:3]}"
+                ),
+            })
+            retry_content = await self._chat(messages)
+            try:
+                return SearchFilter.model_validate_json(retry_content)
+            except ValidationError as e2:
+                raise AIBadResponse(f"search schema mismatch after retry: {e2}") from e2
+
+    async def _chat(self, messages: list[dict]) -> str:
+        try:
+            resp = await self._client.chat.completions.create(
+                model=self._model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.1,
+            )
+        except groq.RateLimitError as e:
+            raise AIRateLimited(str(e)) from e
+        except (groq.APIConnectionError, groq.APITimeoutError) as e:
+            raise AIRateLimited(f"transient: {e}") from e
+        except groq.APIError as e:
+            raise AIProviderError(str(e)) from e
         content = resp.choices[0].message.content if resp.choices else None
         if not content:
             raise AIBadResponse("empty response from groq")

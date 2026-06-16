@@ -7,6 +7,7 @@ from wallet.ai.interfaces import (
     AdviceGenerator,
     IntentExtractor,
     ReceiptParser,
+    SearchFilterExtractor,
     TranscriptionProvider,
 )
 from wallet.config import Config
@@ -21,6 +22,7 @@ from wallet.telegram.scheduler import ReportScheduler
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import common as common_router
+from wallet.telegram.routers import find as find_router
 from wallet.telegram.routers import reports as reports_router
 from wallet.telegram.routers import text as text_router
 from wallet.telegram.routers import transactions as transactions_router
@@ -38,6 +40,7 @@ class WalletBot:
         transcriber: TranscriptionProvider,
         receipt_parser: ReceiptParser,
         advice_generator: AdviceGenerator,
+        search_extractor: SearchFilterExtractor,
         debug: bool = False,
     ):
         self.cfg = cfg
@@ -46,6 +49,7 @@ class WalletBot:
         self.transcriber = transcriber
         self.receipt_parser = receipt_parser
         self.advice_generator = advice_generator
+        self.search_extractor = search_extractor
         self.bot = Bot(token=cfg.telegram_bot_token)
         if debug:
             self.bot.session.middleware(DebugOutgoingMiddleware())
@@ -61,6 +65,7 @@ class WalletBot:
         self.dp.include_router(transactions_router.router)
         self.dp.include_router(tx_edit_router.router)
         self.dp.include_router(reports_router.router)
+        self.dp.include_router(find_router.router)
         self.dp.include_router(text_router.router)
         self.dp.include_router(common_router.router)
         self.scheduler = ReportScheduler(self.bot, conn, advice_generator)
@@ -83,6 +88,7 @@ class WalletBot:
                 transcriber=self.transcriber,
                 receipt_parser=self.receipt_parser,
                 advice_generator=self.advice_generator,
+                search_extractor=self.search_extractor,
             )
         )
         self.scheduler.start()

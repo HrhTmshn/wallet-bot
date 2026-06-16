@@ -6,12 +6,22 @@ from wallet.infra.log import get_logger
 logger = get_logger("storage")
 
 
+def _pylower(s):
+    # SQLite's built-in LOWER() folds ASCII only; this handles Cyrillic etc.
+    return s.lower() if isinstance(s, str) else s
+
+
+def register_functions(conn: sqlite3.Connection) -> None:
+    conn.create_function("pylower", 1, _pylower, deterministic=True)
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    register_functions(conn)
     return conn
 
 

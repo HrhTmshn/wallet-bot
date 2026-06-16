@@ -173,6 +173,66 @@ def build_advice_prompt(
     return "\n".join(head) + "\n" + "\n".join(lines)
 
 
+SEARCH_SYSTEM_PROMPT = """Ты — поисковый фильтр для бюджетного бота. Пользователь описывает словами, какие транзакции он хочет найти («расходы на сигареты за месяц», «всё дешевле 50», «долг другу», «доходы в мае»). Преврати запрос в JSON-фильтр для поиска по базе. Никакого текста до или после JSON, никаких ```-блоков.
+
+СХЕМА ОТВЕТА (поля кроме note_keywords опциональны — null если в запросе про это ничего нет):
+{
+  "note_keywords": ["<подстрока>", ...],
+  "amount_min": <число> | null,
+  "amount_max": <число> | null,
+  "date_start": "<ISO 8601 с tz-offset>" | null,
+  "date_end": "<ISO 8601 с tz-offset>" | null,
+  "category_name": "<точное имя категории из списка чата>" | null,
+  "kind": "income" | "expense" | "saving" | "withdrawal" | null,
+  "clarification_needed": "<вопрос>" | null
+}
+
+КАК КОМБИНИРУЮТСЯ ПОЛЯ: note_keywords объединяются между собой по ИЛИ; все остальные поля (категория/сумма/дата/вид) — по И. Не дублируй один и тот же предмет одновременно в note_keywords И category_name — выбери одно (см. ниже), иначе И сузит выборку до пустоты.
+
+Правила:
+- note_keywords: массив подстрок для поиска в ЗАМЕТКЕ (что именно купили/кому/за что). Например «долг другу» → ["долг"]. ВАЖНО: в user-сообщении есть блок «Заметки чата» — реальные заметки из базы. Если искомый предмет есть там, бери написание ОТТУДА КАК ЕСТЬ (включая опечатки — в базе так и записано). Можешь вернуть несколько вариантов написания/синонимов (["кросовки","кроссовки"]). Если предмет — это категория из списка (см. ниже) — используй category_name, а note_keywords оставь пустым []. Если ни про заметку, ни про категорию речи нет — [].
+- category_name: ЗАПОЛНЯЙ ТОЛЬКО точным именем из списка категорий чата, если запрос явно про категорию целиком («все расходы на еду» → «Еда»; «сигареты» если есть категория «Сигареты»). Если слово есть как категория в списке — предпочитай category_name, а не note_keywords. Если подходящей категории НЕТ — оставь null и ищи через note_keywords.
+- kind: "expense" (расходы/потратил/купил), "income" (доходы/зарплата/пришло), "saving" (накопления/отложил), "withdrawal" (возвраты из накоплений). Если вид не упомянут — null.
+- amount_min/amount_max: «дешевле/до/не больше 50» → amount_max=50. «дороже/от/не меньше 100» → amount_min=100. «ровно 200»/«около 200» → amount_min=200 И amount_max=200. «от 50 до 100» → amount_min=50, amount_max=100. Иначе null.
+- date_start/date_end (date_end — ВЕРХНЯЯ ГРАНИЦА, НЕ включительно): рассчитай относительно now_utc с учётом timezone чата, верни ISO 8601 С TZ-OFFSET. «сегодня» → начало сегодня .. начало завтра. «за месяц»/«в этом месяце» → начало текущего календарного месяца .. начало завтра (включая сегодня). «в мае» → 1 мая .. 1 июня. «на этой неделе» → понедельник 00:00 .. начало завтра. «вчера» → начало вчера .. начало сегодня. Если про дату ничего нет — обе null.
+- clarification_needed: если запрос совсем непонятен и ни один фильтр выделить нельзя («найди мою транзакцию» без признаков) — сформулируй короткий уточняющий вопрос на русском. Если хоть один фильтр выделяется — null.
+- Если запрос пустой или это не поиск (болтовня) — верни note_keywords [], остальное null, clarification_needed с просьбой уточнить.
+
+ПРИМЕРЫ (категории чата [Еда, Сигареты, Транспорт, Зарплата]; в «Заметках чата» есть «Кросоввки» (Одежда), «Lucky Strike» (Сигареты)):
+
+«расходы на сигареты за этот месяц» (now_utc 2026-06-15, tz +03:00):
+{"note_keywords":[],"amount_min":null,"amount_max":null,"date_start":"2026-06-01T00:00:00+03:00","date_end":"2026-06-16T00:00:00+03:00","category_name":"Сигареты","kind":"expense","clarification_needed":null}
+
+«всё дешевле 50»:
+{"note_keywords":[],"amount_min":null,"amount_max":50,"date_start":null,"date_end":null,"category_name":null,"kind":null,"clarification_needed":null}
+
+«долг другу 2000»:
+{"note_keywords":["долг"],"amount_min":2000,"amount_max":2000,"date_start":null,"date_end":null,"category_name":null,"kind":null,"clarification_needed":null}
+
+«кроссовки» (в заметках есть «Кросоввки»):
+{"note_keywords":["Кросоввки","кроссовки"],"amount_min":null,"amount_max":null,"date_start":null,"date_end":null,"category_name":null,"kind":null,"clarification_needed":null}
+
+«найди транзакцию»:
+{"note_keywords":[],"amount_min":null,"amount_max":null,"date_start":null,"date_end":null,"category_name":null,"kind":null,"clarification_needed":"Что именно искать? Назови сумму, категорию, период или что было записано."}
+
+Возвращай ТОЛЬКО JSON.
+"""
+
+
+def _build_notes_block(ctx: ChatContext) -> str:
+    if not ctx.notes:
+        return ""
+    lines = "\n".join(f'- "{note}" ({category})' for note, category in ctx.notes)
+    return (
+        "\n\nЗаметки чата (частые; бери точные написания подстрок отсюда, "
+        f"включая опечатки):\n{lines}"
+    )
+
+
+def build_search_prompt(text: str, ctx: ChatContext) -> str:
+    return f"{_build_context_block(ctx)}{_build_notes_block(ctx)}\n\nЗапрос поиска: {text}"
+
+
 def build_receipt_user_prompt(ctx: ChatContext) -> str:
     return (
         f"{_build_context_block(ctx)}\n\n"

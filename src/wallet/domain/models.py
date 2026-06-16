@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -93,4 +93,39 @@ class PendingTxEdit:
     field: TxEditField
     card_msg_id: int
     list_page: int
+    created_at: datetime
+    list_sid: str | None = None
+
+
+@dataclass(frozen=True)
+class TransactionFilter:
+    """Набор фильтров для поиска транзакций (выход AI + хранится в search_sessions).
+
+    note_keywords объединяются между собой по ИЛИ (варианты написания/синонимы),
+    но с остальными полями (категория/сумма/дата/вид) — по И.
+    """
+    note_keywords: list[str] = field(default_factory=list)
+    amount_min: float | None = None
+    amount_max: float | None = None
+    date_start: datetime | None = None
+    date_end: datetime | None = None
+    category_name: str | None = None
+    kind: TransactionKind | None = None
+
+    def is_empty(self) -> bool:
+        return not self.note_keywords and all(
+            v is None
+            for v in (
+                self.amount_min, self.amount_max,
+                self.date_start, self.date_end, self.category_name, self.kind,
+            )
+        )
+
+
+@dataclass(frozen=True)
+class SearchSession:
+    chat_id: int
+    sid: str
+    filter: TransactionFilter
+    header: str
     created_at: datetime

@@ -1,10 +1,14 @@
 from typing import Protocol
 
-from wallet.ai.schemas import ChatContext, ExtractedIntent
+from wallet.ai.schemas import ChatContext, ExtractedIntent, SearchFilter
 
 
 class IntentExtractor(Protocol):
     async def extract(self, text: str, ctx: ChatContext) -> ExtractedIntent: ...
+
+
+class SearchFilterExtractor(Protocol):
+    async def extract_filter(self, text: str, ctx: ChatContext) -> SearchFilter: ...
 
 
 class TranscriptionProvider(Protocol):

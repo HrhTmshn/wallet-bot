@@ -59,6 +59,25 @@ def list_for_chat(
     return [_row_to_category(r) for r in rows]
 
 
+def list_nonempty_for_chat(
+    conn: sqlite3.Connection, chat_id: int
+) -> list[Category]:
+    """Активные категории, в которых есть хотя бы одна транзакция.
+
+    Для поискового AI: бессмысленно (и вредно) предлагать категорию без
+    транзакций — искать в ней нечего, а AI может выбрать пустую вместо той,
+    где реально лежат записи.
+    """
+    rows = conn.execute(
+        """SELECT c.* FROM categories c
+           WHERE c.chat_id = ? AND c.is_archived = 0
+             AND EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = c.id)
+           ORDER BY c.name""",
+        (chat_id,),
+    ).fetchall()
+    return [_row_to_category(r) for r in rows]
+
+
 def set_archived(
     conn: sqlite3.Connection, category_id: int, archived: bool
 ) -> Category | None:

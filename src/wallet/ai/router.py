@@ -6,8 +6,9 @@ from wallet.ai.interfaces import (
     AIProviderError,
     AIRateLimited,
     IntentExtractor,
+    SearchFilterExtractor,
 )
-from wallet.ai.schemas import ChatContext, ExtractedIntent
+from wallet.ai.schemas import ChatContext, ExtractedIntent, SearchFilter
 from wallet.infra.log import get_logger
 
 logger = get_logger("ai.router")
@@ -29,6 +30,23 @@ class FallbackIntentExtractor:
             result = await self._fallback.extract(text, ctx)
             logger.debug("extract via fallback: n_tx=%d confidence=%.2f",
                          len(result.transactions), result.confidence)
+            return result
+
+
+class FallbackSearchFilterExtractor:
+    def __init__(self, primary: SearchFilterExtractor, fallback: SearchFilterExtractor):
+        self._primary = primary
+        self._fallback = fallback
+
+    async def extract_filter(self, text: str, ctx: ChatContext) -> SearchFilter:
+        try:
+            result = await self._primary.extract_filter(text, ctx)
+            logger.debug("search filter via primary: %s", result.model_dump(exclude_none=True))
+            return result
+        except (AIRateLimited, AIBadResponse, AIProviderError) as e:
+            logger.warning("search primary failed (%s), falling back: %s", type(e).__name__, e)
+            result = await self._fallback.extract_filter(text, ctx)
+            logger.debug("search filter via fallback: %s", result.model_dump(exclude_none=True))
             return result
 
 

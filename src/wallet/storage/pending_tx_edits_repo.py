@@ -14,16 +14,17 @@ def create(
     field: TxEditField,
     card_msg_id: int,
     list_page: int,
+    list_sid: str | None = None,
 ) -> PendingTxEdit:
     created = now_utc().isoformat(timespec="seconds")
     with conn:
         conn.execute(
             """INSERT OR REPLACE INTO pending_tx_edits
                (chat_id, prompt_msg_id, transaction_id, field, card_msg_id,
-                list_page, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                list_page, created_at, list_sid)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (chat_id, prompt_msg_id, transaction_id, field, card_msg_id,
-             list_page, created),
+             list_page, created, list_sid),
         )
     edit = get_by_prompt_msg(conn, chat_id, prompt_msg_id)
     assert edit is not None
@@ -67,4 +68,5 @@ def _row_to_edit(row: sqlite3.Row) -> PendingTxEdit:
         card_msg_id=row["card_msg_id"],
         list_page=row["list_page"],
         created_at=datetime.fromisoformat(row["created_at"]),
+        list_sid=row["list_sid"] if "list_sid" in row.keys() else None,
     )

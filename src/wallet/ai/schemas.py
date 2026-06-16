@@ -17,6 +17,7 @@ class ChatContext(BaseModel):
     currency: str
     categories: list[CategoryHint]
     learned_mappings: list[tuple[str, str]] = []
+    notes: list[tuple[str, str]] = []  # (note, category) — для заземления поиска
 
 
 class ParsedTransaction(BaseModel):
@@ -42,4 +43,24 @@ class ExtractedIntent(BaseModel):
     transactions: list[ParsedTransaction] = Field(default_factory=list)
     clarification_needed: str | None = None
     confidence: float
+
+
+class SearchFilter(BaseModel):
+    note_keywords: list[str] = Field(default_factory=list)
+    amount_min: float | None = None
+    amount_max: float | None = None
+    date_start: datetime | None = None
+    date_end: datetime | None = None
+    category_name: str | None = None
+    kind: TransactionKind | None = None
+    clarification_needed: str | None = None
+
+    @field_validator("date_start", "date_end")
+    @classmethod
+    def _to_utc(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return None
+        if v.tzinfo is None:
+            raise ValueError("date must be timezone-aware")
+        return v.astimezone(timezone.utc)
 

@@ -4,16 +4,34 @@ import os
 import sys
 from pathlib import Path
 
-from wallet.ai.gemini_provider import GeminiAdviceGenerator, GeminiIntentExtractor
-from wallet.ai.groq_provider import GroqAdviceGenerator, GroqIntentExtractor
+from wallet.ai.gemini_provider import (
+    GeminiAdviceGenerator,
+    GeminiIntentExtractor,
+    GeminiSearchFilterExtractor,
+)
+from wallet.ai.groq_provider import (
+    GroqAdviceGenerator,
+    GroqIntentExtractor,
+    GroqSearchFilterExtractor,
+)
 from wallet.ai.receipt_provider import GeminiReceiptParser
-from wallet.ai.router import FallbackAdviceGenerator, FallbackIntentExtractor
+from wallet.ai.router import (
+    FallbackAdviceGenerator,
+    FallbackIntentExtractor,
+    FallbackSearchFilterExtractor,
+)
 from wallet.ai.whisper_provider import GroqWhisperTranscriber
 from wallet.config import load_config
 from wallet.infra import secrets, single_instance
 from wallet.infra.log import get_logger, install_redaction, setup_logging
 from wallet.infra.paths import resolve_paths
-from wallet.storage import chat_repo, pending_repo, pending_tx_edits_repo, seed
+from wallet.storage import (
+    chat_repo,
+    pending_repo,
+    pending_tx_edits_repo,
+    search_repo,
+    seed,
+)
 from wallet.storage.db import connect, run_migrations
 from wallet.telegram.bot import WalletBot
 from wallet.tray import Tray
@@ -67,6 +85,13 @@ def main() -> int:
         purged_edits = pending_tx_edits_repo.cleanup_stale(conn, hours=24)
         if purged_edits:
             logger.info("purged %d stale pending tx edits", purged_edits)
+        purged_sessions = search_repo.cleanup_sessions(conn, hours=24)
+        purged_searches = search_repo.cleanup_pending(conn, hours=24)
+        if purged_sessions or purged_searches:
+            logger.info(
+                "purged %d stale search sessions, %d pending searches",
+                purged_sessions, purged_searches,
+            )
 
         extractor = FallbackIntentExtractor(
             primary=GroqIntentExtractor(api_key=cfg.groq_api_key),
@@ -78,10 +103,14 @@ def main() -> int:
             primary=GroqAdviceGenerator(api_key=cfg.groq_api_key),
             fallback=GeminiAdviceGenerator(api_key=cfg.google_ai_studio_api_key),
         )
+        search_extractor = FallbackSearchFilterExtractor(
+            primary=GroqSearchFilterExtractor(api_key=cfg.groq_api_key),
+            fallback=GeminiSearchFilterExtractor(api_key=cfg.google_ai_studio_api_key),
+        )
 
         bot = WalletBot(
             cfg, conn, extractor, transcriber, receipt_parser, advice_generator,
-            debug=debug,
+            search_extractor, debug=debug,
         )
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
 
