@@ -26,6 +26,7 @@ from wallet.infra import secrets, single_instance
 from wallet.infra.log import get_logger, install_redaction, setup_logging
 from wallet.infra.paths import resolve_paths
 from wallet.storage import (
+    category_repo,
     chat_repo,
     pending_repo,
     pending_tx_edits_repo,
@@ -134,10 +135,14 @@ def _debug_enabled() -> bool:
 def _backfill_seed_categories(conn) -> None:
     logger = get_logger()
     for chat in chat_repo.list_by_status(conn, "active"):
+        # Only seed chats that have no categories at all (legacy/healing).
+        # A chat that deleted some defaults owns its list — don't resurrect them.
+        if category_repo.list_for_chat(conn, chat.id, include_archived=True):
+            continue
         inserted = seed.seed_categories_for_chat(conn, chat.id)
         if inserted:
             logger.info(
-                "backfilled %d categories for active chat tg_chat_id=%s",
+                "seeded %d categories for category-less chat tg_chat_id=%s",
                 inserted, chat.telegram_chat_id,
             )
 

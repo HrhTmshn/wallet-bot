@@ -78,6 +78,27 @@ def list_nonempty_for_chat(
     return [_row_to_category(r) for r in rows]
 
 
+def list_with_counts(
+    conn: sqlite3.Connection, chat_id: int
+) -> list[tuple[Category, int]]:
+    """Активные категории чата с числом транзакций в каждой."""
+    rows = conn.execute(
+        """SELECT c.*, COUNT(t.id) AS tx_count
+           FROM categories c
+           LEFT JOIN transactions t ON t.category_id = c.id
+           WHERE c.chat_id = ? AND c.is_archived = 0
+           GROUP BY c.id
+           ORDER BY c.kind, c.name""",
+        (chat_id,),
+    ).fetchall()
+    return [(_row_to_category(r), r["tx_count"]) for r in rows]
+
+
+def delete(conn: sqlite3.Connection, category_id: int) -> None:
+    with conn:
+        conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+
+
 def set_archived(
     conn: sqlite3.Connection, category_id: int, archived: bool
 ) -> Category | None:
