@@ -26,6 +26,14 @@ LUMP_C = (245, 158, 35)
 GREEN, RED, GREY = (38, 174, 96), (235, 80, 70), (170, 170, 170)
 INCOME_C, SAVE_C, WITHDRAW_C = (66, 133, 244), (142, 68, 173), (26, 160, 160)
 _TOL = 0.15  # допуск «по плану» для нейтрального цвета
+_LEGEND = [("↑ доход", INCOME_C), ("↓ в копилку", SAVE_C), ("↑ из копилки", WITHDRAW_C)]
+
+
+def _draw_legend(d: ImageDraw.ImageDraw, x: float, y: float) -> None:
+    f = _font(12, True)
+    for label, color in _LEGEND:
+        d.text((x, y), label, font=f, fill=color)
+        x += d.textlength(label, font=f) + 18
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
@@ -199,6 +207,8 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
         d.text((10, yy - 8), _money(v), font=_font(13), fill=t["muted"])
     bw = (R - L) / m
     show_inline_events = m <= 10
+    axf = _font(13)
+    use_ddmm = bw >= d.textlength("00.00", font=axf) + 4  # иначе только число (месяц в шапке)
     for i in range(m):
         day = days[i]
         x = L + bw * i + bw * 0.25
@@ -206,7 +216,9 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
         col = GREY if (p > 0 and abs(a - p) <= _TOL * p) else (RED if a > p else GREEN)
         d.rectangle([x, py(a), x + bw * 0.5, Bm], fill=col)
         cx = L + bw * i + bw * 0.5
-        d.text((cx - 16, Bm + 8), day.strftime("%d.%m"), font=_font(13), fill=t["ink"])
+        label = day.strftime("%d.%m") if use_ddmm else day.strftime("%d")
+        lw = d.textlength(label, font=axf)
+        d.text((cx - lw / 2, Bm + 8), label, font=axf, fill=t["ink"])
         if show_inline_events and day in events:
             line = Bm + 30
             for txt, color in events[day]:
@@ -218,13 +230,27 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
     for x, y in pp:
         d.ellipse([x - 4, y - 4, x + 4, y + 4], fill=INCOME_C)
     if show_inline_events:
-        d.text((L, H - 24), "↑ доход   ↓ в копилку   ↑ из копилки", font=_font(12), fill=t["muted"])
+        _draw_legend(d, L, H - 24)
     else:
-        parts = []
-        for day, ev in events.items():
-            parts.append(day.strftime("%d.%m") + " " + " ".join(txt for txt, _ in ev))
-        if parts:
-            d.text((L, H - 24), "события: " + "  ·  ".join(parts[:6]), font=_font(12), fill=t["muted"])
+        _draw_legend(d, L, H - 46)
+        items = list(events.items())[:6]
+        if items:
+            ef = _font(12, True)
+            x, y = L, H - 24
+            d.text((x, y), "события: ", font=_font(12), fill=t["muted"])
+            x += d.textlength("события: ", font=_font(12))
+            for k, (day, ev) in enumerate(items):
+                if k:
+                    sep = "  ·  "
+                    d.text((x, y), sep, font=_font(12), fill=t["muted"])
+                    x += d.textlength(sep, font=_font(12))
+                pre = day.strftime("%d.%m") + " "
+                d.text((x, y), pre, font=_font(12), fill=t["muted"])
+                x += d.textlength(pre, font=_font(12))
+                for txt, color in ev:
+                    seg = txt + " "
+                    d.text((x, y), seg, font=ef, fill=color)
+                    x += d.textlength(seg, font=ef)
     return _png(img)
 
 
