@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommandScopeChat, BotCommandScopeDefault
 
 from wallet.ai.interfaces import (
     AdviceGenerator,
@@ -18,6 +19,7 @@ from wallet.telegram.middlewares.debug_trace import (
     DebugOutgoingMiddleware,
 )
 from wallet.telegram.middlewares.silent import SilentSessionMiddleware
+from wallet.telegram import commands
 from wallet.telegram.scheduler import ReportScheduler
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
@@ -82,6 +84,7 @@ class WalletBot:
         except Exception:
             logger.exception("get_me failed (check TELEGRAM_BOT_TOKEN)")
             raise
+        await self._publish_commands()
         logger.info("start polling")
         self._polling_task = asyncio.create_task(
             self.dp.start_polling(
@@ -100,6 +103,20 @@ class WalletBot:
             await self._polling_task
         except asyncio.CancelledError:
             logger.info("polling cancelled")
+
+    async def _publish_commands(self) -> None:
+        # Slash-menu hints. Failure here must not block the bot from running.
+        try:
+            await self.bot.set_my_commands(
+                commands.user_menu(), scope=BotCommandScopeDefault()
+            )
+            await self.bot.set_my_commands(
+                commands.admin_menu(),
+                scope=BotCommandScopeChat(chat_id=self.cfg.telegram_admin_id),
+            )
+            logger.info("command menus published")
+        except Exception:
+            logger.exception("set_my_commands failed")
 
     async def shutdown(self) -> None:
         logger.info("shutdown requested")
