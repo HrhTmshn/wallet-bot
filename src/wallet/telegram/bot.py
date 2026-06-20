@@ -25,6 +25,7 @@ from wallet.telegram.routers import categories as categories_router
 from wallet.telegram.routers import common as common_router
 from wallet.telegram.routers import find as find_router
 from wallet.telegram.routers import reports as reports_router
+from wallet.telegram.routers import settings as settings_router
 from wallet.telegram.routers import text as text_router
 from wallet.telegram.routers import transactions as transactions_router
 from wallet.telegram.routers import tx_edit as tx_edit_router
@@ -68,6 +69,7 @@ class WalletBot:
         self.dp.include_router(reports_router.router)
         self.dp.include_router(find_router.router)
         self.dp.include_router(categories_router.router)
+        self.dp.include_router(settings_router.router)
         self.dp.include_router(text_router.router)
         self.dp.include_router(common_router.router)
         self.scheduler = ReportScheduler(self.bot, conn, advice_generator)

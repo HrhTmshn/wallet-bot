@@ -10,3 +10,7 @@ class AddTransaction(StatesGroup):
 
 class RenameCategory(StatesGroup):
     waiting_name = State()
+
+
+class Settings(StatesGroup):
+    waiting_autoreport_time = State()
