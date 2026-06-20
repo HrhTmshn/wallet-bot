@@ -64,6 +64,8 @@ def _panel_markup(
         else:
             label = f"📊 {_PERIOD_LABEL[period]} — включить"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"set:ar:{period}")])
+    # Порядок команд в /-меню — отдельный UI (роутер command_order ловит "cmd:").
+    rows.append([InlineKeyboardButton(text="📋 Порядок команд", callback_data="cmd:list")])
     rows.append([InlineKeyboardButton(text="Закрыть", callback_data="set:close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -106,5 +106,7 @@ def test_schedule_map_from_db():
 def test_panel_markup_has_one_row_per_period_plus_toggles():
     chat = _chat()
     markup = _panel_markup(chat, {})
-    # 4 тоггла + 3 периода + Закрыть = 8 строк
-    assert len(markup.inline_keyboard) == 8
+    # 4 тоггла + 3 периода + Порядок команд + Закрыть = 9 строк
+    assert len(markup.inline_keyboard) == 9
+    cbs = [b.callback_data for row in markup.inline_keyboard for b in row]
+    assert "cmd:list" in cbs

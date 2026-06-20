@@ -24,6 +24,7 @@ from wallet.telegram.scheduler import ReportScheduler
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import categories as categories_router
+from wallet.telegram.routers import command_order as command_order_router
 from wallet.telegram.routers import common as common_router
 from wallet.telegram.routers import find as find_router
 from wallet.telegram.routers import reports as reports_router
@@ -72,6 +73,7 @@ class WalletBot:
         self.dp.include_router(find_router.router)
         self.dp.include_router(categories_router.router)
         self.dp.include_router(settings_router.router)
+        self.dp.include_router(command_order_router.router)
         self.dp.include_router(text_router.router)
         self.dp.include_router(common_router.router)
         self.scheduler = ReportScheduler(self.bot, conn, advice_generator)
@@ -96,6 +98,7 @@ class WalletBot:
                 receipt_parser=self.receipt_parser,
                 advice_generator=self.advice_generator,
                 search_extractor=self.search_extractor,
+                admin_id=self.cfg.telegram_admin_id,
             )
         )
         self.scheduler.start()

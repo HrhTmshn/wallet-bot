@@ -14,3 +14,7 @@ class RenameCategory(StatesGroup):
 
 class Settings(StatesGroup):
     waiting_autoreport_time = State()
+
+
+class CommandOrder(StatesGroup):
+    waiting_number = State()
