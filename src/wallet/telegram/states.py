@@ -14,6 +14,8 @@ class RenameCategory(StatesGroup):
 
 class Settings(StatesGroup):
     waiting_autoreport_time = State()
+    waiting_payday = State()
+    waiting_maxplan = State()
 
 
 class CommandOrder(StatesGroup):

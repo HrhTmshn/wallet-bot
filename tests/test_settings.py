@@ -5,9 +5,11 @@ from wallet.domain.models import Chat
 from wallet.storage import report_repo
 from wallet.storage.db import migrations_dir, run_migrations
 from wallet.telegram.routers.settings import (
+    _maxplan_word,
     _onoff,
     _panel_markup,
     _parse_hhmm,
+    _payday_word,
     _render_panel,
     _schedule_map,
 )
@@ -52,10 +54,24 @@ def test_parse_hhmm():
     assert _parse_hhmm("off") is None
 
 
+def test_payday_word():
+    assert _payday_word(_chat(pay_day=None)) == "календарный месяц"
+    assert _payday_word(_chat(pay_day=10)) == "10 число"
+
+
+def test_maxplan_word():
+    assert _maxplan_word(_chat(max_daily_plan=None)) == "не задан"
+    assert "500.00" in _maxplan_word(_chat(max_daily_plan=500.0))
+    hidden = _maxplan_word(_chat(max_daily_plan=500.0, hide_amounts=True))
+    assert "tg-spoiler" in hidden
+
+
 def test_panel_all_off_default():
     chat = _chat()
     text, markup = _render_panel(chat, {})
     assert "🔕 Тихий режим — выкл" in text
+    assert "💰 День зарплаты — календарный месяц" in text
+    assert "🎯 Потолок плана — не задан" in text
     assert "🙈 Скрывать суммы — выкл" in text
     assert "🐷 Скрывать копилку — выкл" in text
     assert "🎨 Тема графиков — светлая" in text
@@ -78,7 +94,7 @@ def test_panel_reflects_enabled_toggles():
     assert "🔕 Тихий режим — вкл" in text
     assert "🎨 Тема графиков — тёмная" in text
     texts = _button_texts(markup)
-    assert "🔕 Тихий режим: вкл" in texts
+    assert "🔕 Тихий: вкл" in texts
     assert "🎨 Тема: тёмная" in texts
 
 
@@ -106,7 +122,8 @@ def test_schedule_map_from_db():
 def test_panel_markup_has_one_row_per_period_plus_toggles():
     chat = _chat()
     markup = _panel_markup(chat, {})
-    # 4 тоггла + 3 периода + Порядок команд + Закрыть = 9 строк
-    assert len(markup.inline_keyboard) == 9
+    # 2 ряда тогглов (по 2) + payday/maxplan ряд + 3 периода + cat/cmd ряд + Закрыть = 8 рядов
+    assert len(markup.inline_keyboard) == 8
     cbs = [b.callback_data for row in markup.inline_keyboard for b in row]
-    assert "cmd:list" in cbs
+    assert {"set:tog:silent", "set:tog:hide", "set:tog:savings", "set:tog:theme",
+            "set:payday", "set:maxplan", "cat:list", "cmd:list", "set:close"} <= set(cbs)

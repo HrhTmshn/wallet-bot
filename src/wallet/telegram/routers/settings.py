@@ -13,6 +13,7 @@ from aiogram.types import (
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import chat_repo, report_repo
+from wallet.telegram.format import hide_money
 from wallet.telegram.states import Settings
 
 logger = get_logger("router.settings")
@@ -25,6 +26,16 @@ _THEME_WORD = {"light": "светлая", "dark": "тёмная"}
 
 def _onoff(value: bool) -> str:
     return "вкл" if value else "выкл"
+
+
+def _payday_word(chat: Chat) -> str:
+    return f"{chat.pay_day} число" if chat.pay_day else "календарный месяц"
+
+
+def _maxplan_word(chat: Chat) -> str:
+    if chat.max_daily_plan is None:
+        return "не задан"
+    return hide_money(f"{chat.max_daily_plan:.2f} {chat.currency}", chat.hide_amounts)
 
 
 def _parse_hhmm(s: str) -> tuple[int, int] | None:
@@ -42,20 +53,22 @@ def _schedule_map(conn: sqlite3.Connection, chat_id: int) -> dict[str, tuple[int
 def _panel_markup(
     chat: Chat, schedule: dict[str, tuple[int, int]]
 ) -> InlineKeyboardMarkup:
+    theme_word = _THEME_WORD.get(chat.chart_theme, chat.chart_theme)
+    # Короткие настройки — по 2 в ряд, чтобы шапка со значениями не уезжала вверх.
+    # Авто-отчёты оставляем по одному: подписи длинные (период + время + действие).
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(
-            text=f"🔕 Тихий режим: {_onoff(chat.silent)}", callback_data="set:tog:silent"
-        )],
-        [InlineKeyboardButton(
-            text=f"🙈 Скрывать суммы: {_onoff(chat.hide_amounts)}", callback_data="set:tog:hide"
-        )],
-        [InlineKeyboardButton(
-            text=f"🐷 Скрывать копилку: {_onoff(chat.hide_savings)}", callback_data="set:tog:savings"
-        )],
-        [InlineKeyboardButton(
-            text=f"🎨 Тема: {_THEME_WORD.get(chat.chart_theme, chat.chart_theme)}",
-            callback_data="set:tog:theme",
-        )],
+        [
+            InlineKeyboardButton(text=f"🔕 Тихий: {_onoff(chat.silent)}", callback_data="set:tog:silent"),
+            InlineKeyboardButton(text=f"🙈 Суммы: {_onoff(chat.hide_amounts)}", callback_data="set:tog:hide"),
+        ],
+        [
+            InlineKeyboardButton(text=f"🐷 Копилка: {_onoff(chat.hide_savings)}", callback_data="set:tog:savings"),
+            InlineKeyboardButton(text=f"🎨 Тема: {theme_word}", callback_data="set:tog:theme"),
+        ],
+        [
+            InlineKeyboardButton(text="💰 День зарплаты", callback_data="set:payday"),
+            InlineKeyboardButton(text="🎯 Потолок плана", callback_data="set:maxplan"),
+        ],
     ]
     for period in report_repo.PERIODS:
         hm = schedule.get(period)
@@ -64,8 +77,11 @@ def _panel_markup(
         else:
             label = f"📊 {_PERIOD_LABEL[period]} — включить"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"set:ar:{period}")])
-    # Порядок команд в /-меню — отдельный UI (роутер command_order ловит "cmd:").
-    rows.append([InlineKeyboardButton(text="📋 Порядок команд", callback_data="cmd:list")])
+    # Категории и порядок команд — отдельные UI (свои роутеры ловят "cat:"/"cmd:").
+    rows.append([
+        InlineKeyboardButton(text="📂 Категории", callback_data="cat:list"),
+        InlineKeyboardButton(text="📋 Порядок команд", callback_data="cmd:list"),
+    ])
     rows.append([InlineKeyboardButton(text="Закрыть", callback_data="set:close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -80,6 +96,9 @@ def _render_panel(
         f"🙈 Скрывать суммы — {_onoff(chat.hide_amounts)}",
         f"🐷 Скрывать копилку — {_onoff(chat.hide_savings)}",
         f"🎨 Тема графиков — {_THEME_WORD.get(chat.chart_theme, chat.chart_theme)}",
+        "",
+        f"💰 День зарплаты — {_payday_word(chat)}",
+        f"🎯 Потолок плана — {_maxplan_word(chat)}",
         "",
         "📊 Авто-отчёты:",
     ]
@@ -127,6 +146,18 @@ async def on_settings(
             await _toggle(callback, conn, chat_record, parts[2])
         elif action == "ar":
             await _ar_prompt(callback, chat_record, state, parts[2])
+        elif action == "payday":
+            await _enter_reply(
+                callback, state, Settings.waiting_payday,
+                f"💰 День зарплаты — сейчас {_payday_word(chat_record)}.\n"
+                "Пришли число 1–31 ответом, или off (вернуть календарный месяц).",
+            )
+        elif action == "maxplan":
+            await _enter_reply(
+                callback, state, Settings.waiting_maxplan,
+                f"🎯 Потолок дневного плана — сейчас {_maxplan_word(chat_record)}.\n"
+                "Пришли сумму ответом, или off (снять потолок).",
+            )
         elif action == "cancel":
             await state.clear()
             await _rerender(callback, conn, chat_record)
@@ -184,6 +215,43 @@ async def _ar_prompt(
     await callback.answer()
 
 
+async def _enter_reply(
+    callback: CallbackQuery, state: FSMContext, new_state, prompt: str
+) -> None:
+    await state.set_state(new_state)
+    panel = callback.message
+    await state.update_data(
+        panel_chat_id=panel.chat.id if panel else None,
+        panel_message_id=panel.message_id if panel else None,
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="set:cancel")],
+    ])
+    await _safe_edit(callback, prompt, kb)
+    await callback.answer()
+
+
+async def _rerender_panel(
+    message: Message, conn: sqlite3.Connection, chat_id: int, data: dict
+) -> None:
+    fresh = chat_repo.get_by_id(conn, chat_id)
+    if fresh is None:
+        return
+    text, kb = _render_panel(fresh, _schedule_map(conn, chat_id))
+    panel_chat_id = data.get("panel_chat_id")
+    panel_message_id = data.get("panel_message_id")
+    if panel_chat_id is not None and panel_message_id is not None and message.bot is not None:
+        try:
+            await message.bot.edit_message_text(
+                text, chat_id=panel_chat_id, message_id=panel_message_id,
+                reply_markup=kb, parse_mode="HTML",
+            )
+            return
+        except Exception:
+            pass
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
 @router.message(Settings.waiting_autoreport_time)
 async def on_autoreport_time(
     message: Message, state: FSMContext, conn: sqlite3.Connection, chat_record: Chat
@@ -214,21 +282,61 @@ async def on_autoreport_time(
             period, hm[0], hm[1], chat_record.id,
         )
 
-    panel_chat_id = data.get("panel_chat_id")
-    panel_message_id = data.get("panel_message_id")
     await state.clear()
+    await _rerender_panel(message, conn, chat_record.id, data)
 
-    fresh = chat_repo.get_by_id(conn, chat_record.id) or chat_record
-    text, kb = _render_panel(fresh, _schedule_map(conn, chat_record.id))
-    edited = False
-    if panel_chat_id is not None and panel_message_id is not None and message.bot is not None:
+
+@router.message(Settings.waiting_payday)
+async def on_payday(
+    message: Message, state: FSMContext, conn: sqlite3.Connection, chat_record: Chat
+) -> None:
+    raw = (message.text or "").strip().lower()
+    if raw.startswith("/"):
+        return
+
+    if raw in ("off", "выкл"):
+        chat_repo.set_pay_day(conn, chat_record.id, None)
+        logger.info("settings payday off chat_db_id=%s", chat_record.id)
+    else:
         try:
-            await message.bot.edit_message_text(
-                text, chat_id=panel_chat_id, message_id=panel_message_id,
-                reply_markup=kb, parse_mode="HTML",
-            )
-            edited = True
-        except Exception:
-            edited = False
-    if not edited:
-        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            value = int(raw)
+        except ValueError:
+            await message.answer("Нужно число 1–31, например 10. Или напиши off.")
+            return
+        if not (1 <= value <= 31):
+            await message.answer("Число должно быть от 1 до 31. Или напиши off.")
+            return
+        chat_repo.set_pay_day(conn, chat_record.id, value)
+        logger.info("settings payday set %s chat_db_id=%s", value, chat_record.id)
+
+    data = await state.get_data()
+    await state.clear()
+    await _rerender_panel(message, conn, chat_record.id, data)
+
+
+@router.message(Settings.waiting_maxplan)
+async def on_maxplan(
+    message: Message, state: FSMContext, conn: sqlite3.Connection, chat_record: Chat
+) -> None:
+    raw = (message.text or "").strip().lower().replace(",", ".")
+    if raw.startswith("/"):
+        return
+
+    if raw in ("off", "выкл"):
+        chat_repo.set_max_daily_plan(conn, chat_record.id, None)
+        logger.info("settings maxplan off chat_db_id=%s", chat_record.id)
+    else:
+        try:
+            value = float(raw)
+        except ValueError:
+            await message.answer("Не похоже на число. Пришли сумму или напиши off.")
+            return
+        if value <= 0:
+            await message.answer("Сумма должна быть больше нуля. Или напиши off.")
+            return
+        chat_repo.set_max_daily_plan(conn, chat_record.id, value)
+        logger.info("settings maxplan set %s chat_db_id=%s", value, chat_record.id)
+
+    data = await state.get_data()
+    await state.clear()
+    await _rerender_panel(message, conn, chat_record.id, data)
