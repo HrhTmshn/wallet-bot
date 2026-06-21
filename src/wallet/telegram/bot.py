@@ -2,7 +2,7 @@ import asyncio
 import sqlite3
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommandScopeChat, BotCommandScopeDefault
+from aiogram.types import BotCommandScopeDefault
 
 from wallet.ai.interfaces import (
     AdviceGenerator,
@@ -19,8 +19,9 @@ from wallet.telegram.middlewares.debug_trace import (
     DebugOutgoingMiddleware,
 )
 from wallet.telegram.middlewares.silent import SilentSessionMiddleware
-from wallet.telegram import commands
+from wallet.telegram import menu
 from wallet.telegram.scheduler import ReportScheduler
+from wallet.storage import chat_repo
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import categories as categories_router
@@ -108,18 +109,18 @@ class WalletBot:
             logger.info("polling cancelled")
 
     async def _publish_commands(self) -> None:
-        # Slash-menu hints. Failure here must not block the bot from running.
+        # Slash-menu hints are gated behind approval: no global default menu,
+        # only per-chat menus for already-approved chats. Failure must not
+        # block the bot from running.
+        admin_id = self.cfg.telegram_admin_id
         try:
-            await self.bot.set_my_commands(
-                commands.user_menu(), scope=BotCommandScopeDefault()
-            )
-            await self.bot.set_my_commands(
-                commands.admin_menu(),
-                scope=BotCommandScopeChat(chat_id=self.cfg.telegram_admin_id),
-            )
-            logger.info("command menus published")
+            # Clear any previously-set global default menu (pre-approval leak).
+            await self.bot.delete_my_commands(scope=BotCommandScopeDefault())
+            for chat in chat_repo.list_by_status(self.conn, "active"):
+                await menu.publish_for_chat(self.bot, self.conn, chat, admin_id)
+            logger.info("command menus published (per active chat)")
         except Exception:
-            logger.exception("set_my_commands failed")
+            logger.exception("publishing command menus failed")
 
     async def shutdown(self) -> None:
         logger.info("shutdown requested")

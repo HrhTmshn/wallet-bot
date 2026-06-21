@@ -8,6 +8,7 @@ from aiogram.types import Message
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import chat_repo, user_repo
+from wallet.telegram import menu
 from wallet.telegram.routers.common import START_TEXT, HELP_TEXT
 
 logger = get_logger("router.admin")
@@ -82,6 +83,7 @@ def build_router(admin_id: int) -> Router:
         if chat is None:
             await message.answer(f"Chat {chat_id} not found.")
             return
+        await menu.clear_for_chat(message.bot, chat_id)
         await message.answer(f"Chat #{chat_id} → blocked.")
         logger.info("admin blocked chat_id=%s", chat_id)
 
@@ -97,6 +99,7 @@ def build_router(admin_id: int) -> Router:
         if chat is None:
             await message.answer(f"Chat {chat_id} not found.")
             return
+        await menu.publish_for_chat(message.bot, conn, chat, admin_id)
         await message.answer(f"Chat #{chat_id} → active.")
         logger.info("admin unblocked chat_id=%s", chat_id)
 
@@ -115,6 +118,7 @@ def build_router(admin_id: int) -> Router:
         if not deleted:
             await message.answer(f"Chat {chat_id} not found.")
             return
+        await menu.clear_for_chat(message.bot, chat_id)
         await message.answer(
             f"Chat #{chat_id} забыт. При следующем сообщении пройдёт регистрацию заново."
         )

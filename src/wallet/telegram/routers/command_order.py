@@ -1,10 +1,9 @@
 import sqlite3
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
-    BotCommandScopeChat,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -14,7 +13,7 @@ from aiogram.types import (
 from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import command_order_repo
-from wallet.telegram import commands
+from wallet.telegram import commands, menu
 from wallet.telegram.states import CommandOrder
 
 logger = get_logger("router.command_order")
@@ -29,8 +28,7 @@ _LIST_TEXT = (
 
 
 def _effective_order(conn: sqlite3.Connection, chat_id: int, is_admin: bool) -> list[str]:
-    custom = command_order_repo.get_order(conn, chat_id)
-    return commands.normalize(custom, is_admin) if custom else commands.default_order(is_admin)
+    return menu.effective_order(conn, chat_id, is_admin)
 
 
 def _list_markup(order: list[str]) -> InlineKeyboardMarkup:
@@ -71,38 +69,6 @@ async def _safe_edit(callback: CallbackQuery, text: str, kb) -> None:
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         pass
-
-
-async def _publish(bot: Bot | None, chat: Chat, admin_id: int, order: list[str]) -> None:
-    # Push the chat-scoped slash menu reflecting this chat's custom order.
-    if bot is None:
-        return
-    menu = commands.menu_for(order, is_admin=chat.telegram_chat_id == admin_id)
-    try:
-        await bot.set_my_commands(
-            menu, scope=BotCommandScopeChat(chat_id=chat.telegram_chat_id)
-        )
-    except Exception:
-        logger.exception("set_my_commands (chat scope) failed")
-
-
-async def _reset_menu(bot: Bot | None, chat: Chat, admin_id: int) -> None:
-    if bot is None:
-        return
-    try:
-        if chat.telegram_chat_id == admin_id:
-            # Admin keeps a chat-scoped menu (default order, incl. admin commands).
-            await bot.set_my_commands(
-                commands.admin_menu(),
-                scope=BotCommandScopeChat(chat_id=chat.telegram_chat_id),
-            )
-        else:
-            # Drop the override → fall back to the global default-scope menu.
-            await bot.delete_my_commands(
-                scope=BotCommandScopeChat(chat_id=chat.telegram_chat_id)
-            )
-    except Exception:
-        logger.exception("reset chat menu failed")
 
 
 @router.message(Command("commands"))
@@ -186,7 +152,9 @@ async def _move(
         else commands.move_down(order, name, is_admin)
     )
     command_order_repo.save_order(conn, chat.id, new_order)
-    await _publish(callback.message.bot if callback.message else None, chat, admin_id, new_order)
+    await menu.publish_for_chat(
+        callback.message.bot if callback.message else None, conn, chat, admin_id
+    )
     logger.info("command_order %s %s chat_db_id=%s", action, name, chat.id)
     text, kb = _card(new_order, name)
     await _safe_edit(callback, text, kb)
@@ -234,7 +202,9 @@ async def _reset_apply(
     admin_id: int, is_admin: bool,
 ) -> None:
     command_order_repo.clear(conn, chat.id)
-    await _reset_menu(callback.message.bot if callback.message else None, chat, admin_id)
+    await menu.publish_for_chat(
+        callback.message.bot if callback.message else None, conn, chat, admin_id
+    )
     logger.info("command_order reset chat_db_id=%s", chat.id)
     await _show_list(callback, conn, chat, is_admin)
 
@@ -264,7 +234,7 @@ async def on_number(
 
     new_order = commands.set_rank(order, name, rank, is_admin)
     command_order_repo.save_order(conn, chat_record.id, new_order)
-    await _publish(message.bot, chat_record, admin_id, new_order)
+    await menu.publish_for_chat(message.bot, conn, chat_record, admin_id)
     logger.info("command_order set %s -> %s chat_db_id=%s", name, rank, chat_record.id)
 
     panel_chat_id = data.get("panel_chat_id")
