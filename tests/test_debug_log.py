@@ -12,7 +12,6 @@ from wallet.telegram.middlewares.debug_trace import (
     DebugOutgoingMiddleware,
 )
 
-
 # ---- RedactionFilter ----
 
 def _record(msg, *args):

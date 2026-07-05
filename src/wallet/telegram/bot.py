@@ -13,15 +13,14 @@ from wallet.ai.interfaces import (
 )
 from wallet.config import Config
 from wallet.infra.log import get_logger
+from wallet.storage import chat_repo
+from wallet.telegram import menu
 from wallet.telegram.middlewares.auth import AuthMiddleware
 from wallet.telegram.middlewares.debug_trace import (
     DebugIncomingMiddleware,
     DebugOutgoingMiddleware,
 )
 from wallet.telegram.middlewares.silent import SilentSessionMiddleware
-from wallet.telegram import menu
-from wallet.telegram.scheduler import ReportScheduler
-from wallet.storage import chat_repo
 from wallet.telegram.routers import admin as admin_router
 from wallet.telegram.routers import auth as auth_router
 from wallet.telegram.routers import categories as categories_router
@@ -33,6 +32,7 @@ from wallet.telegram.routers import settings as settings_router
 from wallet.telegram.routers import text as text_router
 from wallet.telegram.routers import transactions as transactions_router
 from wallet.telegram.routers import tx_edit as tx_edit_router
+from wallet.telegram.scheduler import ReportScheduler
 
 logger = get_logger("telegram")
 

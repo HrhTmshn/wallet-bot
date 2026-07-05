@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
-from wallet.domain import budget as budget_mod
 from wallet.infra import clock
 from wallet.storage import transaction_repo
 
@@ -199,7 +198,8 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
     L, R, T, Bm = 90, W - 40, 100, H - 120
     m = ti + 1
     ymax = max(max(plan), max(actual), 1.0) * 1.15
-    py = lambda v: Bm - (Bm - T) * v / ymax
+    def py(v):
+        return Bm - (Bm - T) * v / ymax
     for g in range(6):
         v = ymax * g / 5
         yy = py(v)

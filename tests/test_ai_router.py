@@ -74,7 +74,7 @@ def test_fallback_on_provider_error():
     primary = _Failing(AIProviderError("oops"))
     fallback = _Stub(ExtractedIntent(transactions=[], confidence=0.5))
     r = FallbackIntentExtractor(primary, fallback)
-    out = _run(r.extract("x", _ctx()))
+    _run(r.extract("x", _ctx()))
     assert fallback.calls == 1
 
 

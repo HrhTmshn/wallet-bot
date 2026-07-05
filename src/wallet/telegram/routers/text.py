@@ -21,12 +21,12 @@ from wallet.ai.interfaces import (
     TranscriptionProvider,
 )
 from wallet.ai.schemas import CategoryHint, ChatContext, ParsedTransaction
-from wallet.domain.models import Chat, PendingExtraction, TransactionSource
 from wallet.domain.budget import (
     ConservationCheck,
     check_conservation,
     check_today_spend,
 )
+from wallet.domain.models import Chat, PendingExtraction, TransactionSource
 from wallet.infra.clock import now_utc
 from wallet.infra.log import get_logger
 from wallet.storage import category_repo, pending_repo, transaction_repo

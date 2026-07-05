@@ -20,7 +20,7 @@ def conn() -> sqlite3.Connection:
 
 @pytest.fixture
 def chat(conn: sqlite3.Connection):
-    ch = chat_repo.create_pending(conn, 7001, "private", "Edit Pending Tester")
+    chat_repo.create_pending(conn, 7001, "private", "Edit Pending Tester")
     chat_repo.set_status(conn, 7001, "active")
     return chat_repo.get_by_tg_id(conn, 7001)
 
@@ -79,7 +79,7 @@ def test_create_replaces_on_conflict(conn, chat, tx) -> None:
 
 
 def test_isolated_by_chat(conn, chat, tx) -> None:
-    other = chat_repo.create_pending(conn, 7002, "private", "Other")
+    chat_repo.create_pending(conn, 7002, "private", "Other")
     chat_repo.set_status(conn, 7002, "active")
     other_chat = chat_repo.get_by_tg_id(conn, 7002)
 
@@ -110,7 +110,7 @@ def test_transaction_delete_cascades_to_pending_edit(conn, chat, tx) -> None:
 
 
 def test_cleanup_stale_removes_old(conn, chat, tx) -> None:
-    fresh = pending_tx_edits_repo.create(
+    pending_tx_edits_repo.create(
         conn, chat_id=chat.id, prompt_msg_id=100, transaction_id=tx.id,
         field="amount", card_msg_id=10, list_page=0,
     )

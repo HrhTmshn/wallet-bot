@@ -439,10 +439,16 @@ def _render_list_page(
     has_newer = page > 0
     has_older = (offset + PAGE_SIZE) < total
     if has_newer:
-        nav.append(InlineKeyboardButton(text="Новее →", callback_data=f"txed:list:{_fmt_scope(_ListScope(page - 1, None))}"))
+        nav.append(InlineKeyboardButton(
+            text="Новее →",
+            callback_data=f"txed:list:{_fmt_scope(_ListScope(page - 1, None))}",
+        ))
     nav.append(InlineKeyboardButton(text="Закрыть", callback_data="txed:close"))
     if has_older:
-        nav.append(InlineKeyboardButton(text="← Старее", callback_data=f"txed:list:{_fmt_scope(_ListScope(page + 1, None))}"))
+        nav.append(InlineKeyboardButton(
+            text="← Старее",
+            callback_data=f"txed:list:{_fmt_scope(_ListScope(page + 1, None))}",
+        ))
     rows.append(nav)
 
     last_idx = offset + len(txs)
@@ -479,10 +485,16 @@ def _render_filtered_page(
 
     nav: list[InlineKeyboardButton] = []
     if page > 0:
-        nav.append(InlineKeyboardButton(text="Новее →", callback_data=f"txed:list:{_fmt_scope(_ListScope(page - 1, sid))}"))
+        nav.append(InlineKeyboardButton(
+            text="Новее →",
+            callback_data=f"txed:list:{_fmt_scope(_ListScope(page - 1, sid))}",
+        ))
     nav.append(InlineKeyboardButton(text="Закрыть", callback_data="txed:close"))
     if (offset + PAGE_SIZE) < total:
-        nav.append(InlineKeyboardButton(text="← Старее", callback_data=f"txed:list:{_fmt_scope(_ListScope(page + 1, sid))}"))
+        nav.append(InlineKeyboardButton(
+            text="← Старее",
+            callback_data=f"txed:list:{_fmt_scope(_ListScope(page + 1, sid))}",
+        ))
     rows.append(nav)
 
     last_idx = offset + len(txs)

@@ -311,6 +311,7 @@ def test_cycle_bounds_falls_back_to_month_when_pay_day_none():
 
 def test_cycle_bounds_before_pay_day():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 5, 12, 0, tzinfo=tz)
@@ -321,6 +322,7 @@ def test_cycle_bounds_before_pay_day():
 
 def test_cycle_bounds_after_pay_day():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 20, 12, 0, tzinfo=tz)
@@ -331,6 +333,7 @@ def test_cycle_bounds_after_pay_day():
 
 def test_cycle_bounds_on_pay_day_starts_new_cycle():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 6, 15, 12, 0, tzinfo=tz)
@@ -341,6 +344,7 @@ def test_cycle_bounds_on_pay_day_starts_new_cycle():
 
 def test_cycle_bounds_clamps_pay_day_31_in_february():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 2, 15, 12, 0, tzinfo=tz)
@@ -351,6 +355,7 @@ def test_cycle_bounds_clamps_pay_day_31_in_february():
 
 def test_cycle_bounds_payday_31_on_feb_28_starts_new_cycle():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2026, 2, 28, 12, 0, tzinfo=tz)
@@ -361,6 +366,7 @@ def test_cycle_bounds_payday_31_on_feb_28_starts_new_cycle():
 
 def test_cycle_bounds_year_boundary():
     from zoneinfo import ZoneInfo
+
     from wallet.infra.clock import cycle_bounds_utc
     tz = ZoneInfo("Europe/Kyiv")
     ref = datetime(2027, 1, 1, 12, 0, tzinfo=tz)

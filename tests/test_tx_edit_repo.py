@@ -20,7 +20,7 @@ def conn() -> sqlite3.Connection:
 
 @pytest.fixture
 def chat(conn: sqlite3.Connection):
-    ch = chat_repo.create_pending(conn, 6001, "private", "Edit Tester")
+    chat_repo.create_pending(conn, 6001, "private", "Edit Tester")
     chat_repo.set_status(conn, 6001, "active")
     return chat_repo.get_by_tg_id(conn, 6001)
 
@@ -64,7 +64,7 @@ def test_list_recent_pagination(conn, chat, category) -> None:
 
 
 def test_list_recent_isolated_by_chat(conn, chat, category) -> None:
-    other = chat_repo.create_pending(conn, 6002, "private", "Other")
+    chat_repo.create_pending(conn, 6002, "private", "Other")
     chat_repo.set_status(conn, 6002, "active")
     other_chat = chat_repo.get_by_tg_id(conn, 6002)
     other_cat = category_repo.create(conn, other_chat.id, "Еда", "expense")

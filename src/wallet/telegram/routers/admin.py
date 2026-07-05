@@ -9,7 +9,7 @@ from wallet.domain.models import Chat
 from wallet.infra.log import get_logger
 from wallet.storage import chat_repo, user_repo
 from wallet.telegram import menu
-from wallet.telegram.routers.common import START_TEXT, HELP_TEXT
+from wallet.telegram.routers.common import HELP_TEXT, START_TEXT
 
 logger = get_logger("router.admin")
 

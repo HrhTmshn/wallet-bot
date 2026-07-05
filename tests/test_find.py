@@ -12,7 +12,7 @@ from wallet.infra.clock import now_utc
 from wallet.storage import category_repo, chat_repo, search_repo, transaction_repo
 from wallet.storage.db import migrations_dir, register_functions, run_migrations
 from wallet.telegram.routers import find as find_router
-from wallet.telegram.routers.tx_edit import _ListScope, _fmt_scope, _parse_scope
+from wallet.telegram.routers.tx_edit import _fmt_scope, _ListScope, _parse_scope
 
 
 @pytest.fixture

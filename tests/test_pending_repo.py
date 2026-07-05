@@ -21,7 +21,7 @@ def conn() -> sqlite3.Connection:
 
 @pytest.fixture
 def chat(conn: sqlite3.Connection):
-    ch = chat_repo.create_pending(conn, 5001, "private", "Pending Tester")
+    chat_repo.create_pending(conn, 5001, "private", "Pending Tester")
     chat_repo.set_status(conn, 5001, "active")
     return chat_repo.get_by_tg_id(conn, 5001)
 
@@ -186,7 +186,7 @@ def test_find_by_preview_msg_id(conn: sqlite3.Connection, chat) -> None:
 
 
 def test_find_by_preview_msg_id_isolated_by_chat(conn: sqlite3.Connection, chat) -> None:
-    other_chat = chat_repo.create_pending(conn, 7777, "private", "Other")
+    chat_repo.create_pending(conn, 7777, "private", "Other")
     chat_repo.set_status(conn, 7777, "active")
     other = chat_repo.get_by_tg_id(conn, 7777)
 

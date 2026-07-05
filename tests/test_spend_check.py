@@ -7,7 +7,6 @@ from wallet.domain.budget import check_today_spend, today_position
 from wallet.storage import category_repo, chat_repo, transaction_repo
 from wallet.storage.db import migrations_dir, run_migrations
 
-
 CYCLE_START = datetime(2026, 6, 1, tzinfo=timezone.utc)
 CYCLE_END = datetime(2026, 7, 1, tzinfo=timezone.utc)
 TODAY_START = datetime(2026, 6, 5, 21, 0, tzinfo=timezone.utc)
