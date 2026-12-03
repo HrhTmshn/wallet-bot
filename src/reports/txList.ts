@@ -1,0 +1,120 @@
+// /transactions: the paged list and the transaction card text.
+import { ddmm, ddmmyyyy, toLocal } from '../core/clock.ts';
+import { esc, hideMoney } from '../core/format.ts';
+import { fixed2, pyLen, pySlice } from '../core/num.ts';
+import type { Chat, Transaction, TxKind, TxSource } from '../domain/models.ts';
+import * as categoryRepo from '../storage/categories.ts';
+import * as txRepo from '../storage/transactions.ts';
+
+export const PAGE_SIZE = 10;
+
+export interface Button {
+  text: string;
+  callback_data: string;
+}
+export type Keyboard = Button[][];
+
+const KIND_EMOJI: Record<TxKind, string> = { income: '💰', expense: '💸', saving: '💼', withdrawal: '💵' };
+export const KIND_FULL: Record<TxKind, string> = {
+  income: '💰 Доход',
+  expense: '💸 Расход',
+  saving: '💼 Накопление',
+  withdrawal: '💵 Возврат',
+};
+const CURRENCY_SHORT: Record<string, string> = { UAH: '₴', USD: '$', EUR: '€' };
+const WEEKDAY_RU = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+const SOURCE_LABEL: Record<TxSource, string> = {
+  text: 'текстовое сообщение',
+  voice: 'голосовое сообщение',
+  receipt: 'фото чека',
+  manual: 'вручную (/add)',
+};
+
+// List cursor: a page plus an optional search session id, packed into one
+// callback_data slot as "3" (global list) or "3.<sid>" (search results).
+export interface ListScope {
+  page: number;
+  sid: string | null;
+}
+
+export function parseScope(token: string): ListScope {
+  const dot = token.indexOf('.');
+  if (dot >= 0) return { page: parseInt(token.slice(0, dot), 10), sid: token.slice(dot + 1) };
+  return { page: parseInt(token, 10), sid: null };
+}
+
+export function fmtScope(scope: ListScope): string {
+  return scope.sid ? `${scope.page}.${scope.sid}` : String(scope.page);
+}
+
+const CLOSE: Button = { text: 'Закрыть', callback_data: 'txed:close' };
+
+export async function renderListPage(db: D1Database, chat: Chat, page: number): Promise<{ text: string; keyboard: Keyboard }> {
+  const total = await txRepo.countForChat(db, chat.id);
+  if (total === 0) return { text: 'Транзакций пока нет.', keyboard: [[CLOSE]] };
+
+  page = Math.max(0, page);
+  let offset = page * PAGE_SIZE;
+  if (offset >= total) {
+    page = Math.max(0, Math.floor((total - 1) / PAGE_SIZE));
+    offset = page * PAGE_SIZE;
+  }
+
+  const txs = await txRepo.listRecent(db, chat.id, PAGE_SIZE, offset);
+  const cats = await categoryRepo.namesById(db, txs.map((t) => t.categoryId));
+  const keyboard: Keyboard = txs.map((t) => [
+    { text: renderRow(t, cats.get(t.categoryId) ?? null, chat), callback_data: `txed:open:${t.id}:${fmtScope({ page, sid: null })}` },
+  ]);
+
+  const nav: Button[] = [];
+  if (page > 0) nav.push({ text: 'Новее →', callback_data: `txed:list:${fmtScope({ page: page - 1, sid: null })}` });
+  nav.push(CLOSE);
+  if (offset + PAGE_SIZE < total) {
+    nav.push({ text: '← Старее', callback_data: `txed:list:${fmtScope({ page: page + 1, sid: null })}` });
+  }
+  keyboard.push(nav);
+
+  return { text: `Транзакции ${offset + 1}–${offset + txs.length} из ${total}`, keyboard };
+}
+
+export function renderRow(t: Transaction, catName: string | null, chat: Chat): string {
+  const emoji = KIND_EMOJI[t.kind] ?? '·';
+  const when = ddmm(toLocal(t.occurredAt, chat.timezone));
+  const cat = catName || '???';
+  const cur = CURRENCY_SHORT[chat.currency] ?? chat.currency;
+  const base = chat.hideAmounts ? `${emoji} ${when} ${cat} •••` : `${emoji} ${when} ${cat} ${fmtAmount(t.amount)}${cur}`;
+  if (t.note) {
+    const room = Math.max(0, 50 - pyLen(base) - 3);
+    if (room > 3) {
+      const note = pyLen(t.note) <= room ? t.note : pySlice(t.note, room - 1) + '…';
+      return `${base} · ${note}`;
+    }
+  }
+  return base;
+}
+
+export function fmtAmount(amount: number): string {
+  const r = pyRound(amount);
+  return Math.abs(amount - r) < 0.005 ? String(r) : fixed2(amount);
+}
+
+// Python round(): half to even.
+function pyRound(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+export async function renderCardText(db: D1Database, chat: Chat, tx: Transaction): Promise<string> {
+  const cat = await categoryRepo.getById(db, tx.categoryId);
+  const catName = cat ? cat.name : 'Категория удалена';
+  const local = toLocal(tx.occurredAt, chat.timezone);
+  const amount = hideMoney(`${fixed2(tx.amount)} ${chat.currency}`, chat.hideAmounts);
+  const lines = [
+    `${KIND_FULL[tx.kind]} · ${esc(catName)} · ${amount}`,
+    `📅 ${ddmmyyyy(local)} (${WEEKDAY_RU[local.weekday]})`,
+    tx.note ? `📝 ${esc(tx.note)}` : '📝 (нет описания)',
+  ];
+  if (tx.kind === 'expense') lines.push(`🏷 ${tx.isLumpSum ? 'разовая' : 'ежедневная'}`);
+  lines.push('', `Источник: ${SOURCE_LABEL[tx.source] ?? tx.source}`);
+  return lines.join('\n');
+}
