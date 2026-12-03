@@ -6,7 +6,7 @@ import type { ChatContext, Intent, ParsedTx } from '../../ai/schemas.ts';
 import { dumpTxs, loadTxs } from '../../ai/schemas.ts';
 import { esc, hideMoney } from '../../core/format.ts';
 import { fixed2, pyLen, pyRepr, pySlice, pySum } from '../../core/num.ts';
-import { msToUs, usToMs } from '../../core/pytime.ts';
+import { msToUs, pyIsoformat, usToMs } from '../../core/pytime.ts';
 import { parseIntPy, strip, stripEnd } from '../../core/text.ts';
 import { type ConservationCheck, checkConservation, checkTodaySpend } from '../../domain/budget.ts';
 import type { Category, Chat, TxKind, TxSource } from '../../domain/models.ts';
@@ -131,7 +131,7 @@ function dropBadReceiptDate(t: ParsedTx, nowUs: number): ParsedTx {
   // hide the purchase from the reports, so "now" is used instead.
   if (t.occurred_at === null) return t;
   if (nowUs - RECEIPT_MAX_AGE_US <= t.occurred_at && t.occurred_at <= nowUs + DAY_US) return t;
-  console.warn(`receipt date ${t.occurred_at} out of range, using now`);
+  console.warn(`receipt date ${pyIsoformat(t.occurred_at)} out of range, using now`);
   return { ...t, occurred_at: null };
 }
 

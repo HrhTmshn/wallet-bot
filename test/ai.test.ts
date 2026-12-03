@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIBadResponse, AIProviderDown, AIProviderError, AIRateLimited, type Budget } from '../src/ai/errors.ts';
 import { geminiHttpGenerate } from '../src/ai/gemini.ts';
 import { groqHttpChat, groqHttpTranscribe } from '../src/ai/groq.ts';
-import { DownAlerts } from '../src/ai/index.ts';
+import { DownAlerts, makeAi } from '../src/ai/index.ts';
 import { withRetries } from '../src/ai/retry.ts';
 import { dumpTxs, loadTxs, parseIntent, parseSearchFilter, ValidationError } from '../src/ai/schemas.ts';
 import { fmtG, pyRepr } from '../src/core/num.ts';
@@ -233,5 +233,56 @@ describe('retries and alerts', () => {
     await alerts.report('GROQ', new AIProviderDown('x'.repeat(301)));
     expect(sent.length).toBe(3);
     expect(sent[2]).toContain(`Ошибка: ${'x'.repeat(300)}…`);
+  });
+});
+
+describe('GROQ first, Gemini as fallback', () => {
+  type Answer = string | null | Error;
+  function ai(groq: Answer, gemini: Answer) {
+    const calls: string[] = [];
+    const sent: string[] = [];
+    const reply = (name: string, a: Answer) => async () => {
+      calls.push(name);
+      if (a instanceof Error) throw a;
+      return a;
+    };
+    const alerts = new DownAlerts(env.DB, 'Europe/Kyiv', () => Date.parse('2026-03-01T10:00:00Z'), async (t) => sent.push(t));
+    const transports = { groqChat: reply('groq', groq), geminiGenerate: reply('gemini', gemini), groqTranscribe: async () => '' };
+    return { ai: makeAi(transports, budget(), alerts), calls, sent };
+  }
+
+  it('uses GROQ when it answers', async () => {
+    const t = ai(' совет ', 'gemini');
+    expect(await t.ai.advise('x')).toBe('совет');
+    expect(t.calls).toEqual(['groq']);
+  });
+
+  it.each([
+    ['busy', new AIRateLimited('busy')],
+    ['empty answer', null],
+    ['other failure', new AIProviderError('500')],
+  ])('falls back to Gemini when GROQ is %s', async (_, failure) => {
+    const t = ai(failure, 'от gemini');
+    expect(await t.ai.advise('x')).toBe('от gemini');
+    expect(t.calls.at(-1)).toBe('gemini');
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a dead GROQ alerts the admin and still falls back', async () => {
+    const t = ai(new AIProviderDown('model removed'), 'от gemini');
+    expect(await t.ai.advise('x')).toBe('от gemini');
+    expect(t.sent.length).toBe(1);
+    expect(t.sent[0]).toContain('GROQ');
+  });
+
+  it('when both fail the error reaches the caller', async () => {
+    const t = ai(new AIRateLimited('busy'), new AIBadResponse('bad'));
+    await expect(t.ai.advise('x')).rejects.toBeInstanceOf(AIProviderError);
+  });
+
+  it('a bug is not hidden by the fallback', async () => {
+    const t = ai(new TypeError('bug'), 'от gemini');
+    await expect(t.ai.advise('x')).rejects.toBeInstanceOf(TypeError);
+    expect(t.calls).toEqual(['groq']);
   });
 });
