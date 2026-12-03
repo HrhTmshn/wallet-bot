@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`creates every table of the Python schema 1`] = `
+[
+  "categories",
+  "chats",
+  "command_order",
+  "pending_extractions",
+  "pending_searches",
+  "pending_tx_edits",
+  "report_schedule",
+  "report_sent_state",
+  "search_sessions",
+  "telegram_users",
+  "transactions",
+]
+`;
