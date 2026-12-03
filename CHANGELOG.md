@@ -10,6 +10,7 @@
 - GROQ text model `llama-3.3-70b-versatile` → `openai/gpt-oss-120b`. Llama was retired from GROQ on 2026-08-16; since then every request failed with 404 and fell back to Gemini (and when Gemini was overloaded, auto-reports arrived without the AI advice). gpt-oss is a reasoning model: `reasoning_effort="low"` (to save the daily token budget) and `include_reasoning=False` (the reasoning doesn't end up in the response). README and `.env.example` updated.
 - CHANGELOG entries v_0.25.0–v_0.33.0 translated to English to match the rest of the file.
 - Code comments and docstrings translated to English (118 places in 28 files) to match the rest of the codebase; no code changes. Bot UI strings and AI prompts stay in Russian.
+- README brought up to date: the full command list (it stopped at `/setpayday`), receipt parsing no longer marked as planned, AI failure handling, the perpetual wallet, how to run tests and lint.
 - Version numbers in `pyproject.toml` and `wallet/__init__.py` now match the release tag (they were stuck at `0.0.1` / `0.14.1`).
 
 ### Fixed

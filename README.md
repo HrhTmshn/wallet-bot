@@ -1,6 +1,6 @@
 # Wallet Telegram Bot
 
-A Python bot for tracking personal and family budgets through Telegram. Understands free-form text ("got salary 22000 grn", "bought bread for 40 grn"), voice messages, and (planned) receipt photos. Runs locally on Windows as a system-tray application.
+A Python bot for tracking personal and family budgets through Telegram. Understands free-form text ("got salary 22000 grn", "bought bread for 40 grn"), voice messages, and receipt photos/PDFs. Runs locally on Windows as a system-tray application.
 
 ## Important Notes
 
@@ -16,28 +16,50 @@ A Python bot for tracking personal and family budgets through Telegram. Understa
 - [aiogram 3.x](https://pypi.org/project/aiogram/) — Telegram framework (async)
 - [SQLite](https://www.sqlite.org/) via stdlib `sqlite3` — single-file local database
 - [GROQ](https://groq.com/) — Whisper Large v3 for voice transcription, gpt-oss-120b for text intent extraction
-- [Google AI Studio (Gemini)](https://aistudio.google.com/) — `google-genai` SDK; Gemini 2.5 Flash as text-intent fallback, multimodal Gemini reserved for receipts
-- [pystray](https://pypi.org/project/pystray/) + [Pillow](https://pypi.org/project/pillow/) — system tray icon
+- [Google AI Studio (Gemini)](https://aistudio.google.com/) — `google-genai` SDK; Gemini 2.5 Flash as text-intent fallback and for receipt photo/PDF parsing
+- [pystray](https://pypi.org/project/pystray/) + [Pillow](https://pypi.org/project/pillow/) — system tray icon and locally rendered charts
 - [PyInstaller](https://www.pyinstaller.org/) — executable packaging
+- [pytest](https://pytest.org/) + [ruff](https://docs.astral.sh/ruff/) — tests and lint, run by GitHub Actions on every push
 
 ## Commands
 
-In an active chat:
-- Free-form text (`bought milk 76 grn`) or voice — AI extracts the transaction(s) → preview with `✅ / 🔄 / ❌` buttons.
+Typing `/` in an approved chat shows the command menu with short descriptions; the order can be changed per chat with `/commands`.
+
+Recording:
+- Free-form text (`bought milk 76 grn`), voice, or a receipt photo/PDF — AI extracts the transaction(s) → preview with confirm / cancel buttons. Several operations in one message are fine.
 - `/add` — manual flow if you'd rather pick category and amount yourself (`kind → category → amount → confirm`).
 - `/cancel` — exits any active dialog and clears state.
-- `/day`, `/week`, `/month`, `/balance` — reports. `/month` and `/balance` show the budget cycle (configurable via pay day) and a "today" block with how much is left for the day.
-- `/setpayday <N>` — set salary cutoff day (1–31). Budget cycle becomes "day after pay-day of previous month → day after pay-day of this month" instead of the calendar month. `/setpayday off` returns to calendar months. `/setpayday` alone shows the current value.
+
+Viewing and editing:
+- `/transactions` — recent transactions, 10 per page. Tap a row to change its date, amount, category, note or kind, or delete it.
+- `/find` — search transactions in plain words ("cigarettes this month", "everything under 50"). Results open in the same list as `/transactions`.
+
+Reports:
+- `/balance` — the current budget cycle: what's available, what's spent, what's left for today.
+- `/day`, `/week`, `/month` — reports for the period. `/month` covers the whole cycle (income / expenses / savings).
+- `/savings` — the savings jar on its own.
+- `/chart [day|week|month] [N]` — two charts (expense breakdown, daily plan vs actual) plus a short AI read on where the money went. `N` goes back in time: `/chart month 1` is the previous cycle.
+
+Settings:
+- `/settings` — one panel with buttons for every chat setting: silent mode, hidden amounts, hidden savings, chart theme, scheduled reports, pay day, daily plan cap, categories and command order.
+- `/categories` — rename a category or delete an empty one.
+- `/setpayday <N>` — salary day (1–31). The budget cycle then runs pay day to pay day instead of the calendar month; `/setpayday off` returns to calendar months.
+- `/maxplan <N>` — cap on the daily plan; `/maxplan off` removes it.
+- `/hide`, `/silent`, `/hidesavings`, `/charttheme`, `/autoreport` — the same settings as `/settings`, as commands.
+- `/help` — the full command list with explanations.
 
 In the admin's private chat:
 - `/chats` — list of all known chats with status indicators.
 - `/block <chat_id>` / `/unblock <chat_id>` — block or unblock a specific chat.
+- `/forget <chat_id>` — remove a chat from the database.
 
 ## Architecture
 
 - **Tray-only UI**: when launched the bot puts an icon into the system tray (no console window in the built `.exe`). Right-click the icon → `Exit` to gracefully stop polling and quit. The menu also exposes `Open logs` and `Open data folder` for quick access to runtime files.
 - **Chat as tenant**: the primary key for every budget is `telegram_chat_id`. Private chat = one budget, group chat = a separate independent budget. The bot never tries to roll up data across chats. Authorization is per-chat, not per-user.
 - **AI behind interface**: text intent extraction, voice transcription, and receipt parsing live behind `Protocol`-based interfaces in `wallet/ai/`. Switching providers (GROQ ↔ Gemini ↔ whatever comes next) is a config change, not a refactor.
+- **AI failures**: GROQ is the primary text provider with Gemini as fallback. Transient errors (overload, rate limit, network) are retried with 3 / 5 / 7 second pauses before the user is asked to try again. If a service fails for good (model removed, key rejected), the admin gets a DM about it at most once a day.
+- **Perpetual wallet**: the wallet balance is the sum of everything ever recorded (income − expenses − savings + savings withdrawals), so whatever is left at the end of a cycle carries over by itself. Savings are tracked as a separate jar and never count as spendable money.
 - **Confirm before commit**: anything the bot extracts from voice or free text is shown back as a preview with inline buttons. Nothing is written to the database until the user confirms — the AI is treated as suggesting, not deciding.
 - **Budget cycle vs calendar month**: each chat can set a `pay_day` (e.g. `15` if salary lands by the 15th). All budget math then runs over the salary-to-salary cycle, not the calendar month. `pay_day = NULL` falls back to the calendar month.
 - **One-off (lump-sum) expenses**: irregular large purchases — clothing, gadgets, repair, travel, instruments — get flagged `is_lump_sum=true` by the AI (and toggled by the user with an inline `🔁` button). Lump expenses don't trip the daily-spend warning; instead their amount is amortized across the remaining days of the cycle (target/day shrinks accordingly).
@@ -71,7 +93,13 @@ All commands run from the project root (`wallet-bot/`).
    python -m wallet
    ```
 
-   A tray icon appears (green with `₴`). Logs are written to `logs/wallet.log` next to the project root and also mirrored to stdout.
+   A tray icon appears (green with `₴`). Logs are written to `logs/wallet.log` next to the project root and also mirrored to stdout. Add `--debug` to also write a detailed trace of every update and API call to `logs/wallet.debug.log`.
+
+5. Run the tests and the linter:
+   ```bash
+   python -m pytest
+   ruff check .
+   ```
 
 ## Creating an Executable
 
