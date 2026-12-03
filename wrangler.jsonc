@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "wallet",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "fffbb4c1-2ae3-45a1-a112-41e5d291ce13",
       "migrations_dir": "migrations"
     }
   ],
