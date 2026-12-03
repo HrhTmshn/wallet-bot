@@ -1,6 +1,6 @@
 [project]
 name = "wallet"
-version = "0.0.1"
+version = "0.34.0"
 description = "Personal & family budget Telegram bot — local Windows desktop app"
 requires-python = ">=3.11"
 dependencies = [

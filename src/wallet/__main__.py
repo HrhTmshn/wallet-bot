@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+from wallet.ai import gemini_provider, groq_provider, receipt_provider, whisper_provider
 from wallet.ai.gemini_provider import (
     GeminiAdviceGenerator,
     GeminiIntentExtractor,
@@ -14,6 +15,7 @@ from wallet.ai.groq_provider import (
     GroqIntentExtractor,
     GroqSearchFilterExtractor,
 )
+from wallet.ai.health import DownAlerts, Watched
 from wallet.ai.receipt_provider import GeminiReceiptParser
 from wallet.ai.router import (
     FallbackAdviceGenerator,
@@ -94,25 +96,38 @@ def main() -> int:
                 purged_sessions, purged_searches,
             )
 
+        alerts = DownAlerts(cfg.tz)
+        groq_text = f"GROQ · {groq_provider.DEFAULT_MODEL}"
+        gemini_text = f"Gemini · {gemini_provider.DEFAULT_MODEL}"
+
+        def watch(provider, service):
+            return Watched(provider, service, alerts)
+
+        groq_key, gemini_key = cfg.groq_api_key, cfg.google_ai_studio_api_key
         extractor = FallbackIntentExtractor(
-            primary=GroqIntentExtractor(api_key=cfg.groq_api_key),
-            fallback=GeminiIntentExtractor(api_key=cfg.google_ai_studio_api_key),
+            primary=watch(GroqIntentExtractor(api_key=groq_key), groq_text),
+            fallback=watch(GeminiIntentExtractor(api_key=gemini_key), gemini_text),
         )
-        transcriber = GroqWhisperTranscriber(api_key=cfg.groq_api_key)
-        receipt_parser = GeminiReceiptParser(api_key=cfg.google_ai_studio_api_key)
+        transcriber = watch(
+            GroqWhisperTranscriber(api_key=groq_key), f"GROQ · {whisper_provider.DEFAULT_MODEL}"
+        )
+        receipt_parser = watch(
+            GeminiReceiptParser(api_key=gemini_key), f"Gemini (чеки) · {receipt_provider.DEFAULT_MODEL}"
+        )
         advice_generator = FallbackAdviceGenerator(
-            primary=GroqAdviceGenerator(api_key=cfg.groq_api_key),
-            fallback=GeminiAdviceGenerator(api_key=cfg.google_ai_studio_api_key),
+            primary=watch(GroqAdviceGenerator(api_key=groq_key), groq_text),
+            fallback=watch(GeminiAdviceGenerator(api_key=gemini_key), gemini_text),
         )
         search_extractor = FallbackSearchFilterExtractor(
-            primary=GroqSearchFilterExtractor(api_key=cfg.groq_api_key),
-            fallback=GeminiSearchFilterExtractor(api_key=cfg.google_ai_studio_api_key),
+            primary=watch(GroqSearchFilterExtractor(api_key=groq_key), groq_text),
+            fallback=watch(GeminiSearchFilterExtractor(api_key=gemini_key), gemini_text),
         )
 
         bot = WalletBot(
             cfg, conn, extractor, transcriber, receipt_parser, advice_generator,
             search_extractor, debug=debug,
         )
+        alerts.bind(lambda text: bot.bot.send_message(cfg.telegram_admin_id, text))
         tray = Tray(paths=paths, bot_runner=bot.run, on_shutdown=bot.shutdown)
 
         try:

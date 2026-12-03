@@ -1,128 +1,149 @@
 # Changelog
 
-## [v_0.33.0] - 2026-07-05
+## [v_0.34.0] - 2026-12-03
 ### Added
-- GitHub Actions CI (`.github/workflows/ci.yml`): на push в `main` и на pull request прогоняет `ruff check` и `pytest` (`windows-latest`, Python 3.13).
-- Линтер ruff: конфиг `[tool.ruff]` в `pyproject.toml` (line-length 120, правила E/F/I; E501 отключён для `ai/prompts.py` — там длинные строки промптов). `ruff` добавлен в dev-зависимости.
+- Admin alert when an AI service fails for good (model removed, key rejected, no access — HTTP 401/403/404, plus Gemini's 400 "API key not valid"). At most once a day per service, sent only to the admin's DM; user chats see nothing new. Transient failures (429, 5xx, network drops) never trigger it. New error type `AIProviderDown` (a subclass of `AIProviderError`, so the fallback to the backup service works as before), the `Watched` proxy + `DownAlerts` in `ai/health.py`, wired in `__main__.py` for every AI service (GROQ text/voice, Gemini text/receipts).
+- Manual edits made through `/transactions` are now logged: `tx edited id=… <field>: old -> new` (amount, kind, date, category). Previously only deletions were logged, so when reconciling against the real wallet there was no way to tell what had been changed.
 
 ### Changed
-- Чистка под ruff (поведение бота не менялось): отсортированы импорты, убран неиспользуемый импорт в `charts.py`, лямбда заменена на `def`, длинные строки в `tx_edit.py` перенесены, из тестов убраны неиспользуемые привязки к переменным (вызовы с сайд-эффектами сохранены). 302 теста по-прежнему зелёные.
+- Retries on transient failures: Gemini (text, search, advice, receipts) and voice transcription (GROQ Whisper) now retry 3 times with 3, 5 and 7 second pauses on overload (503 "high demand"), rate limits (429) and network errors; the user only sees «Попробуй через минуту» once all retries have failed. Hard failures (401/403/404) are not retried. Shared `with_retries()` in `ai/retry.py`; all Gemini calls go through one `generate()` in `gemini_provider.py` (four copies of the error handling folded into one). The Whisper client's own SDK retries are turned off (`max_retries=0`) so only this schedule applies.
+- GROQ text model `llama-3.3-70b-versatile` → `openai/gpt-oss-120b`. Llama was retired from GROQ on 2026-08-16; since then every request failed with 404 and fell back to Gemini (and when Gemini was overloaded, auto-reports arrived without the AI advice). gpt-oss is a reasoning model: `reasoning_effort="low"` (to save the daily token budget) and `include_reasoning=False` (the reasoning doesn't end up in the response). README and `.env.example` updated.
+- CHANGELOG entries v_0.25.0–v_0.33.0 translated to English to match the rest of the file.
+- Version numbers in `pyproject.toml` and `wallet/__init__.py` now match the release tag (they were stuck at `0.0.1` / `0.14.1`).
+
+### Fixed
+- An access request from a new chat never reached the admin if the chat title or the user's name contained `<` or `&` (the HTML markup broke and Telegram rejected the message). Title and name are now escaped.
+- Receipts with a wrong date (a till with a bad clock printed 2018) dropped out of the day/month reports. A receipt date older than 31 days or in the future is now replaced with the current time.
+- The AI could file a transaction under a category of another kind (an expense under the income category «Подарки», an expense under «Накопления»). Such a category is now swapped already in the preview for «Прочее» of the right kind (or the first category of that kind); it can be changed with the 📂 button as usual.
+- Gemini network errors (e.g. DNS when the internet drops) weren't treated as transient and escaped unhandled (that's how auto-reports failed in prod). They are now transient failures with retries.
+- 303 → 323 tests (`test_ai_health.py`, `test_intake_guards.py`, `test_auth_service.py`, `test_gemini_retry.py`, plus a retry test in `test_whisper_provider.py`).
 
 ### Why this release
-Подготовка репозитория к публикации: зелёный CI и чистый линт как видимый сигнал качества плюс защита от регрессий при будущих правках.
+A review of six months of prod (log + database). The balance math checked out: amounts in the database match what was recognized, so the reconciliation gaps are not a counting error. But it turned out the main AI model had quietly died in August and nobody noticed — hence the admin alert.
+
+## [v_0.33.0] - 2026-07-05
+### Added
+- GitHub Actions CI (`.github/workflows/ci.yml`): runs `ruff check` and `pytest` on every push to `main` and on pull requests (`windows-latest`, Python 3.13).
+- ruff linter: `[tool.ruff]` config in `pyproject.toml` (line-length 120, rules E/F/I; E501 disabled for `ai/prompts.py`, which holds long prompt lines). `ruff` added to the dev dependencies.
+
+### Changed
+- Cleanup for ruff (bot behaviour unchanged): imports sorted, an unused import in `charts.py` removed, a lambda replaced with a `def`, long lines in `tx_edit.py` wrapped, unused variable bindings dropped from tests (calls with side effects kept). All 302 tests still green.
+
+### Why this release
+Getting the repository ready to go public: a green CI and a clean lint as a visible quality signal, plus protection against regressions in future changes.
 
 ## [v_0.32.0] - 2026-06-21
 ### Added
-- `/settings` стал хабом всех настроек чата: в панель добавлены **День зарплаты** и **Потолок дневного плана** (кнопка → ввод значения ответом, или `off`; текущее значение видно и в теле панели, и в подсказке при изменении), плюс кнопки **📂 Категории** и **📋 Порядок команд** (открывают существующие UI). Сумма потолка в панели прячется под спойлер при `/hide on`.
+- `/settings` became the hub for all chat settings: the panel gains **Payday** and **Daily plan cap** (button → reply with the value, or `off`; the current value is shown both in the panel body and in the prompt when changing it), plus **📂 Категории** and **📋 Порядок команд** buttons (they open the existing UIs). The cap amount in the panel is spoilered when `/hide on`.
 
 ### Changed
-- Кнопки панели перевёрстаны в 2 столбца для коротких настроек (тогглы, день зарплаты/потолок, категории/порядок команд) — панель стала компактнее (8 рядов вместо 12), шапка с текущими значениями не уезжает за видимую область. Авто-отчёты остаются по одному в ряд (длинные подписи).
-- `/start` ранее (v_0.30.0) уже очищен от `/categories` и `/setpayday`; теперь они доступны кнопками из `/settings`. Команды `/setpayday`, `/maxplan`, `/categories` продолжают работать напрямую. Обновлено описание `/settings` в `/help`.
-- Новые FSM-состояния `Settings.waiting_payday` / `waiting_maxplan` (reply-ввод ловит роутер до AI-интейка); общий рендер панели вынесен в `_rerender_panel`. Валидация как у команд: день 1–31, потолок > 0. Без миграции. 300 → 302 теста.
+- Panel buttons laid out in 2 columns for the short settings (toggles, payday/cap, categories/command order) — the panel is more compact (8 rows instead of 12) and the header with the current values no longer scrolls out of view. Auto-reports stay one per row (long labels).
+- `/start` had already dropped `/categories` and `/setpayday` (v_0.30.0); they are now reachable as buttons in `/settings`. The `/setpayday`, `/maxplan` and `/categories` commands keep working directly. The `/settings` description in `/help` updated.
+- New FSM states `Settings.waiting_payday` / `waiting_maxplan` (the reply input is caught by the router before the AI intake); the shared panel render moved into `_rerender_panel`. Validation matches the commands: day 1–31, cap > 0. No migration. 300 → 302 tests.
 
 ### Why this release
-Из роадмапа (идея со смока): `/setpayday` и `/maxplan` — это настройки чата, а `/categories` — управление; логично собрать их в той же панели `/settings`, что и остальные тогглеры, чтобы не помнить отдельные команды.
+From the roadmap (an idea from smoke testing): `/setpayday` and `/maxplan` are chat settings and `/categories` is management, so it makes sense to gather them in the same `/settings` panel as the other toggles instead of remembering separate commands.
 
 ## [v_0.31.0] - 2026-06-21
 ### Fixed
-- Подсказки команд по слешу `/` больше не видны до одобрения админом. Раньше при старте бот публиковал глобальное меню (`BotCommandScopeDefault`), которое Telegram показывал любому чату, включая ещё не одобренные — новый пользователь видел список команд с описаниями до approve. Теперь глобальное меню не публикуется (а старое при старте снимается), и меню выдаётся только конкретному чату после одобрения.
+- Slash-command suggestions are no longer visible before the admin approves a chat. Previously the bot published a global menu (`BotCommandScopeDefault`) at startup, which Telegram showed to every chat, including not-yet-approved ones — a new user saw the command list with descriptions before approval. The global menu is no longer published (and a stale one is removed at startup); a chat gets its menu only after approval.
 
 ### Changed
-- Публикация/снятие slash-меню централизованы в `telegram/menu.py` (`publish_for_chat` / `clear_for_chat` / `effective_order`). Привязка к жизненному циклу чата: approve и `/unblock` — публикуют меню чата; decline, block, `/forget` — снимают; при старте бот снимает глобальное меню и бэкфилит chat-scoped меню всем активным чатам.
-- Сброс порядка в `/commands` теперь **переопубликовывает** дефолтный порядок (раньше для обычного чата делал `deleteMyCommands` с расчётом на глобальный default — без него меню исчезло бы совсем). `command_order.py` переведён на общий `menu.py`, дублирующая логика публикации удалена.
-- Бэкфилл при старте устойчив к недостижимым чатам (юзер удалил чат / не запускал бота): ошибка отдельного чата логируется коротким warning и не прерывает остальных.
-- 2 новых теста в `test_menu.py` (effective_order: дефолт vs сохранённый кастом). 298 → 300.
+- Publishing/clearing the slash menu is centralized in `telegram/menu.py` (`publish_for_chat` / `clear_for_chat` / `effective_order`). Tied to the chat lifecycle: approve and `/unblock` publish the chat's menu; decline, block and `/forget` clear it; at startup the bot removes the global menu and backfills chat-scoped menus for all active chats.
+- Resetting the order in `/commands` now **re-publishes** the default order (previously, for a regular chat it called `deleteMyCommands`, relying on the global default — without it the menu would vanish entirely). `command_order.py` switched to the shared `menu.py`; the duplicated publishing logic removed.
+- The startup backfill tolerates unreachable chats (the user deleted the chat / never started the bot): a per-chat error is logged as a short warning and doesn't stop the rest.
+- 2 new tests in `test_menu.py` (effective_order: default vs saved custom). 298 → 300.
 
 ### Why this release
-Найдено на смоке: «забытый» и заново написавший `/start` чат видел меню команд до одобрения. Меню привязано к статусу чата, чтобы возможности бота не светились неодобренным.
+Found during smoke testing: a "forgotten" chat that sent `/start` again could see the command menu before approval. The menu is now tied to the chat's status so the bot's features aren't exposed to unapproved chats.
 
 ## [v_0.30.0] - 2026-06-20
 ### Added
-- `/commands` — ручная сортировка команд в подсказке по слешу `/`. Список команд в текущем порядке (тап открывает карточку), в карточке: «⬆ Выше» / «⬇ Ниже» (меняет местами с соседом), «✏ Задать номер» (reply целым числом — ставит на эту позицию; число за пределами просто прижимается к краю, без валидации), «↩ Сбросить» к стандартному. Порядок хранится пер-чат (миграция `015_command_order.sql`, таблица `command_order`); при изменении бот переопубликовывает chat-scoped меню через `setMyCommands`.
-- В админском чате `/commands` показывает и админские команды — их можно ставить наравне с пользовательскими (например `/chats` на первое место). В обычных чатах — только пользовательские.
-- Вход в этот UI продублирован кнопкой «📋 Порядок команд» в панели `/settings`. `/commands` добавлена в каталог команд (видна в самом `/`-меню) и в `/help`.
+- `/commands` — manual ordering of the commands in the `/` suggestions. A list of commands in their current order (tap opens a card); the card has «⬆ Выше» / «⬇ Ниже» (swap with the neighbour), «✏ Задать номер» (reply with an integer to move it to that position; an out-of-range number simply snaps to the edge, no validation) and «↩ Сбросить» back to the default. The order is stored per chat (migration `015_command_order.sql`, table `command_order`); on change the bot re-publishes the chat-scoped menu via `setMyCommands`.
+- In the admin chat `/commands` also lists the admin commands — they can be ranked alongside the user ones (e.g. `/chats` first). Regular chats see only the user commands.
+- The UI is also reachable from a «📋 Порядок команд» button in the `/settings` panel. `/commands` added to the command catalog (visible in the `/` menu itself) and to `/help`.
 
 ### Changed
-- Каталог команд (`telegram/commands.py`) переведён на учёт админского набора: `default_order/normalize/menu_for/move_up/move_down/set_rank` принимают `is_admin`, так что список в `/commands` и опубликованное меню всегда согласованы. Сброс в админ-чате сохраняет админ-команды (re-publish), в обычном — снимает chat-scoped меню (`deleteMyCommands`, откат на дефолт).
-- `/start`: убраны строки `/categories` и `/setpayday` (в приветствии лишние; доступны в `/help` и набором). Сами команды не тронуты.
-- Reply с номером ловит FSM `CommandOrder.waiting_number` (роутер включён до `text`/`common`, число не уходит в AI-интейк). 296 → 298 тестов (`test_command_order.py`).
+- The command catalog (`telegram/commands.py`) now accounts for the admin set: `default_order/normalize/menu_for/move_up/move_down/set_rank` take `is_admin`, so the `/commands` list and the published menu always agree. A reset in the admin chat keeps the admin commands (re-publish); in a regular chat it clears the chat-scoped menu (`deleteMyCommands`, falling back to the default).
+- `/start`: the `/categories` and `/setpayday` lines removed (unnecessary in the greeting; available in `/help` and by typing). The commands themselves are untouched.
+- The reply with a number is caught by the `CommandOrder.waiting_number` FSM (router included before `text`/`common`, so the number doesn't go to the AI intake). 296 → 298 tests (`test_command_order.py`).
 
 ### Why this release
-Из роадмапа (переосмысленный «Tier 2»): дать ручное управление порядком `/`-меню без авто-подъёма по частоте. По фидбеку смока добавлена возможность админу сортировать и админские команды — в админском чате чаще ведётся админская работа, и `/chats` логично иметь сверху.
+From the roadmap (a rethought "Tier 2"): give manual control over the order of the `/` menu without automatic promotion by usage frequency. Following smoke-test feedback, the admin can also rank the admin commands — admin work mostly happens in the admin chat, so having `/chats` at the top makes sense.
 
 ## [v_0.29.0] - 2026-06-20
 ### Added
-- Меню команд по слешу `/`: бот регистрирует список команд с краткими описаниями через `setMyCommands` при старте, и Telegram показывает их подсказкой при наборе `/` (тап вставляет команду в строку ввода). Порядок в меню = порядок важности (`/balance`, `/add`, `/transactions`, `/find`, отчёты, `/categories`, `/settings`, …).
-- Админ-команды (`/chats`, `/block`, `/unblock`, `/forget`) показываются в меню **только админу** — отдельным вызовом `setMyCommands` с `BotCommandScopeChat` для его чата; остальные видят лишь пользовательские команды (default scope).
+- Slash-command menu: at startup the bot registers the command list with short descriptions via `setMyCommands`, and Telegram shows them as suggestions when typing `/` (a tap inserts the command into the input field). Menu order = order of importance (`/balance`, `/add`, `/transactions`, `/find`, reports, `/categories`, `/settings`, …).
+- Admin commands (`/chats`, `/block`, `/unblock`, `/forget`) appear in the menu **only for the admin** — a separate `setMyCommands` call with `BotCommandScopeChat` for the admin's chat; everyone else sees only the user commands (default scope).
 
 ### Changed
-- Тоггл-команды (`/hide`, `/silent`, `/hidesavings`, `/charttheme`, `/autoreport`) в меню намеренно не показываются — они доступны через `/settings`; сами команды продолжают работать при ручном вводе.
-- Новый модуль `telegram/commands.py` (каталог `USER_COMMANDS` / `ADMIN_COMMANDS`) и `WalletBot._publish_commands()` (вызывается после успешного `get_me`, ошибка не блокирует запуск). Без миграции.
-- 7 новых тестов в `test_commands.py` (валидность имён/описаний, отсутствие тогглеров в меню, состав админ-меню = юзерские + админские в порядке). 281 → 288.
+- Toggle commands (`/hide`, `/silent`, `/hidesavings`, `/charttheme`, `/autoreport`) are intentionally left out of the menu — they're reachable through `/settings`; the commands still work when typed by hand.
+- New module `telegram/commands.py` (catalog `USER_COMMANDS` / `ADMIN_COMMANDS`) and `WalletBot._publish_commands()` (called after a successful `get_me`; an error doesn't block startup). No migration.
+- 7 new tests in `test_commands.py` (valid names/descriptions, no toggles in the menu, admin menu = user + admin commands in order). 281 → 288.
 
 ### Why this release
-Чтобы команды были обнаружимы без запоминания синтаксиса: семья набирает `/` и видит подсказку с описаниями. Это также фундамент (каталог + дефолтный порядок) для будущего релиза с ручной пер-чат сортировкой команд.
+To make commands discoverable without memorizing syntax: the family types `/` and sees suggestions with descriptions. It's also the groundwork (catalog + default order) for a future release with manual per-chat command ordering.
 
 ## [v_0.28.0] - 2026-06-20
 ### Added
-- `/settings` — единая панель всех настроек чата с инлайн-кнопками. Тап по кнопке переключает настройку и перерисовывает панель на месте (не плодит сообщений). Собирает воедино то, что раньше было пятью отдельными командами: тихий режим, скрытие сумм, скрытие накоплений, тема графиков, авто-отчёты.
-- Три булевых тоггла (тихий режим / скрывать суммы / скрывать копилку) и выбор темы графиков (светлая ↔ тёмная) флипаются одним тапом — кнопка показывает текущее состояние.
-- Авто-отчёты в панели — без жёстких кнопок-времён (нельзя было бы поставить, например, 22:17): на выключенном периоде кнопка «включить» просит прислать время ответом (ЧЧ:ММ) с кнопкой «❌ Отмена»; на включённом показывается заданное время и кнопка «изменить» (новое время или `off` для выключения). Полная гибкость при минимуме кнопок.
+- `/settings` — a single panel for all chat settings with inline buttons. Tapping a button toggles the setting and redraws the panel in place (no message spam). It brings together what used to be five separate commands: silent mode, hidden amounts, hidden savings, chart theme, auto-reports.
+- The three boolean toggles (silent mode / hide amounts / hide savings jar) and the chart theme choice (light ↔ dark) flip with a single tap — the button shows the current state.
+- Auto-reports in the panel have no hard-coded time buttons (those couldn't express, say, 22:17): on a disabled period the "enable" button asks for a time as a reply (HH:MM) with a «❌ Отмена» button; on an enabled one the set time is shown with a "change" button (a new time, or `off` to disable). Full flexibility with a minimum of buttons.
 
 ### Changed
-- Старые команды (`/silent`, `/hide`, `/hidesavings`, `/charttheme`, `/autoreport`) остаются рабочими, их описания в `/help` сохранены — `/settings` это дружелюбный зонтик поверх них, а не замена.
-- `/start` дополнен строкой про `/settings`; в `/help` (блок «Настройки чата») добавлен пункт `/settings`.
-- Без миграции (schema_version остаётся 14) — все настройки уже хранятся в существующих колонках `chats` и таблице `report_schedule`; переиспользованы готовые `chat_repo`/`report_repo`. Новое: `routers/settings.py`, FSM `Settings.waiting_autoreport_time`, включение роутера в `bot.py` перед `text`/`common` (чтобы reply со временем ловил FSM, а не AI-интейк).
-- 7 новых тестов в `test_settings.py` (рендер панели для всех-выкл / включённых тогглов / тёмной темы, авто-отчёт с временем → «изменить» vs «включить», `_schedule_map` из БД, парсер времени, число строк клавиатуры). 274 → 281.
+- The old commands (`/silent`, `/hide`, `/hidesavings`, `/charttheme`, `/autoreport`) keep working and their `/help` descriptions stay — `/settings` is a friendly umbrella over them, not a replacement.
+- `/start` gains a line about `/settings`; `/settings` added to `/help` (the chat settings block).
+- No migration (schema_version stays 14) — every setting already lives in existing `chats` columns and the `report_schedule` table; the existing `chat_repo`/`report_repo` are reused. New: `routers/settings.py`, FSM `Settings.waiting_autoreport_time`, router included in `bot.py` before `text`/`common` (so the reply with a time is caught by the FSM, not the AI intake).
+- 7 new tests in `test_settings.py` (panel render for all-off / enabled toggles / dark theme, auto-report with a time → "change" vs "enable", `_schedule_map` from the DB, the time parser, keyboard row count). 274 → 281.
 
 ### Why this release
-Последняя фича роадмапа: пять настроек жили пятью командами с синтаксисом `on/off`, который надо помнить. Панель с кнопками показывает всё состояние сразу и переключается тапом — удобнее для семьи. Авто-отчёты сделаны через reply-ввод времени (как переименование категорий), чтобы дать любое ЧЧ:ММ без россыпи кнопок-пресетов.
+The last roadmap feature: five settings lived in five commands with an `on/off` syntax you had to remember. A panel with buttons shows the whole state at once and toggles with a tap — easier for the family. Auto-reports use a reply with the time (like category renaming) to allow any HH:MM without a scatter of preset buttons.
 
 ## [v_0.27.0] - 2026-06-18
 ### Changed
-- График «Дневной план и факт»: легенда внизу теперь цветная — «↑ доход», «↓ в копилку», «↑ из копилки» нарисованы каждая в свой цвет маркера (синий / фиолетовый / бирюзовый). Раньше легенда была серой, а доход и вывод из накоплений рисуются одной и той же стрелкой ↑ и различимы только цветом — без цветной легенды нельзя было сопоставить цвет маркера на графике с его смыслом.
-- В месячном режиме (много дней, события не помещаются под столбиками) к строке «события: …» добавлена та же цветная легенда сверху, и сами события в строке покрашены в свой цвет — иначе `↑ +N` дохода и вывода в сводке тоже были неотличимы.
-- Подписи дат под графиком: на полном месяце (≈31 столбик) `DD.MM` налезали друг на друга — теперь, если формат не помещается по ширине столбика, показывается только число `DD` (месяц и так в шапке картинки). День и неделя, где места хватает, по-прежнему `DD.MM`. Формат выбирается по измеренной ширине, без привязки к имени периода. Заодно подпись честно центрируется по столбику вместо прежнего фиксированного сдвига.
-- Только `charts.py` (`render_plan` + helper `_draw_legend`). Без миграций, без изменения сигнатур/возврата — 274 теста без изменений.
+- The «Дневной план и факт» chart: the legend at the bottom is now coloured — «↑ доход», «↓ в копилку», «↑ из копилки» are each drawn in their marker's colour (blue / purple / teal). The legend used to be grey, while income and savings withdrawals are drawn with the same ↑ arrow and differ only by colour — without a coloured legend there was no way to match a marker's colour to its meaning.
+- In monthly mode (many days, events don't fit under the bars) the same coloured legend is added above the «события: …» line, and the events in that line are coloured too — otherwise the income and withdrawal `↑ +N` in the summary were indistinguishable as well.
+- Date labels under the chart: on a full month (≈31 bars) the `DD.MM` labels overlapped — now, if the format doesn't fit the bar width, only the day `DD` is shown (the month is in the image header anyway). Day and week, where there's room, keep `DD.MM`. The format is picked by measured width, not by the period name. The label is also properly centred on its bar instead of the old fixed offset.
+- `charts.py` only (`render_plan` + helper `_draw_legend`). No migrations, no signature/return changes — 274 tests unchanged.
 
 ### Why this release
-Фидбек с прода по графику `/chart`: цвет на графике нёс смысл (доход vs вывод из накоплений), но легенда его не объясняла, а на месячном графике даты сливались в кашу. Косметика, не баг-блокер.
+Prod feedback on the `/chart` chart: colour carried meaning on the chart (income vs savings withdrawal) but the legend didn't explain it, and on the monthly chart the dates merged into a mess. Cosmetic, not a blocker.
 
 ## [v_0.26.0] - 2026-06-16
 ### Added
-- `/categories` — управление категориями. Список всех категорий чата с числом транзакций в каждой; по тапу — карточка с действиями. **Переименование** (для доходных и расходных) — на месте: транзакции ссылаются на категорию по id, так что новое имя подхватывают все её записи, отчёты и история соответствий, ничего не нужно переносить. **Удаление** разрешено только для пустой категории (0 транзакций) — кнопка просто не показывается, если в категории что-то есть, так что историю удалить нельзя в принципе.
-- Служебные категории (`saving` «Накопления» и `withdrawal` «Возврат из накоплений») защищены: ни переименовать, ни удалить (несут бюджетную математику; «Возврат» завязан на имя-константу).
+- `/categories` — category management. A list of all the chat's categories with the number of transactions in each; a tap opens a card with actions. **Rename** (for income and expense categories) happens in place: transactions reference the category by id, so all its records, reports and mapping history pick up the new name, nothing needs moving. **Delete** is allowed only for an empty category (0 transactions) — the button simply isn't shown if the category has anything in it, so history can't be deleted at all.
+- Service categories (`saving` «Накопления» and `withdrawal` «Возврат из накоплений») are protected: they can't be renamed or deleted (they carry the budget math; «Возврат» is tied to a name constant).
 
 ### Changed
-- Стартовый бэкфилл (`_backfill_seed_categories`) больше не до-сеивает недостающие дефолтные категории на каждом запуске — он сеет только чат, у которого вообще нет категорий (лечение легаси). Иначе удалённый дефолт (например неиспользуемая «ЖКХ») воскресал бы при следующем рестарте. Новые чаты по-прежнему получают полный набор при одобрении; «Возврат из накоплений» самоисцеляется отдельно через `ensure_withdrawal_category`.
-- `/categories` добавлена в `/start` и `/help` (в `/help` — отдельный блок «Категории»).
-- Переименование происходит в одном сообщении: приглашение к вводу имени имеет инлайн-кнопку «❌ Отмена», а при отмене или успехе сообщение мутируется на месте обратно в карточку категории (при успехе — с шапкой `✅ «старое» → «новое»`), без нового «Отменено» и без зависшего «пришли имя».
-- Без миграции (на существующей схеме). Новое: `category_repo.delete` + `category_repo.list_with_counts`; FSM `RenameCategory`; `routers/categories.py`; включение роутера в `bot.py` перед `text`/`common`.
-- 7 новых тестов в `test_categories.py` (delete пустой / блок FK на непустой, `list_with_counts`, rename + сохранение транзакций, rename-в-дубль → IntegrityError, бэкфилл не воскрешает удалённый дефолт / сеет пустой чат). 267 → 274.
+- The startup backfill (`_backfill_seed_categories`) no longer re-seeds missing default categories on every run — it only seeds a chat that has no categories at all (a legacy fix). Otherwise a deleted default (e.g. an unused «ЖКХ») would come back on the next restart. New chats still get the full set on approval; «Возврат из накоплений» self-heals separately through `ensure_withdrawal_category`.
+- `/categories` added to `/start` and `/help` (a separate "Categories" block in `/help`).
+- Renaming happens within one message: the name prompt has an inline «❌ Отмена» button, and on cancel or success the message mutates in place back into the category card (on success with a `✅ «old» → «new»` header), with no extra «Отменено» and no dangling «пришли имя».
+- No migration (existing schema). New: `category_repo.delete` + `category_repo.list_with_counts`; FSM `RenameCategory`; `routers/categories.py`; router included in `bot.py` before `text`/`common`.
+- 7 new tests in `test_categories.py` (delete empty / FK block on non-empty, `list_with_counts`, rename keeps transactions, rename to a duplicate → IntegrityError, backfill doesn't resurrect a deleted default / seeds an empty chat). 267 → 274.
 
 ### Why this release
-Из роадмапа: дефолтные категории, которые юзеру не пригодились, висели мусором и летели в промпт к AI, а кастомные с корявыми именами нельзя было исправить. Архив отвергнут — заархивированная категория исчезает из промпта, AI пытается создать одноимённую и ловит `UNIQUE`-конфликт. Поэтому только прямое переименование и удаление пустых, с защитой служебных категорий и фиксом бэкфилла, без которого удаление дефолтов не держалось бы между перезапусками.
+From the roadmap: default categories the user didn't need hung around as clutter and went into the AI prompt, and custom ones with awkward names couldn't be fixed. Archiving was rejected — an archived category disappears from the prompt, the AI tries to create one with the same name and hits a `UNIQUE` conflict. So only direct renaming and deleting empty categories, with the service categories protected and a backfill fix, without which deleting defaults wouldn't survive a restart.
 
 ## [v_0.25.0] - 2026-06-16
 ### Added
-- `/find` — поиск и фильтр транзакций естественным языком. Бот просит ответить (reply) на его сообщение, юзер пишет или надиктовывает запрос («расходы на сигареты за месяц», «всё дешевле 50», «долг другу»), один AI-вызов превращает его в структурированный фильтр, результаты показываются в том же UI, что и `/transactions`. **AI-вызов только на явный reply** — по умолчанию бот, как раньше, слушает новые транзакции, никакого второго вызова на каждое сообщение (ровно тот бюджетный риск, на котором свернули Feature C). 0 совпадений → подсказка; 1 → сразу карточка; >1 → отфильтрованный список. Над результатами — строка-расшифровка того, что бот понял. Запрос можно надиктовать голосом (Whisper). Сообщение-приглашение **мутируется на месте** в результат (не плодит новое и не подбивает ответить повторно); при разовом сбое AI остаётся re-replyable.
-- Фильтр: `note_keywords` (между собой по ИЛИ — варианты написания/синонимы), `amount_min`/`amount_max` (дешевле/дороже/ровно/диапазон), диапазон дат (относительные «за месяц»/«сегодня»/«в мае» резолвятся по таймзоне чата), `category_name`, `kind`. Все поля кроме note_keywords объединяются по И.
-- **Заземление AI на реальные данные чата**: в поисковый промпт уходят top-40 фактических заметок (с категориями) и **только категории с ≥1 транзакцией**. Поэтому AI возвращает точное хранимое написание заметки (включая опечатки, как записано), предпочитает реальную категорию догадке по слову и не предлагает пустую категорию (иначе ложный ноль, когда записи лежат в кастомной).
+- `/find` — search and filter transactions in natural language. The bot asks for a reply to its message; the user types or dictates a query («расходы на сигареты за месяц», «всё дешевле 50», «долг другу»), one AI call turns it into a structured filter, and the results are shown in the same UI as `/transactions`. **The AI call happens only on an explicit reply** — by default the bot keeps listening for new transactions as before, with no second call per message (exactly the budget risk that killed Feature C). 0 matches → a hint; 1 → the card right away; >1 → a filtered list. Above the results is a line spelling out what the bot understood. The query can be dictated by voice (Whisper). The prompt message **mutates in place** into the result (no new message, no nudge to reply again); after a one-off AI failure it stays re-replyable.
+- The filter: `note_keywords` (OR-ed among themselves — spelling variants/synonyms), `amount_min`/`amount_max` (cheaper/pricier/exact/range), a date range (relative «за месяц»/«сегодня»/«в мае» resolved in the chat's timezone), `category_name`, `kind`. All fields except note_keywords are AND-ed.
+- **Grounding the AI in the chat's real data**: the search prompt gets the top-40 actual notes (with their categories) and **only categories with ≥1 transaction**. So the AI returns the exact stored spelling of a note (typos included, as recorded), prefers a real category to a guess from the word, and doesn't suggest an empty category (otherwise a false zero when the records sit in a custom one).
 
 ### Changed
-- Миграция `014_find_feature.sql` (schema_version → 14): таблицы `search_sessions`, `pending_searches`, колонка `pending_tx_edits.list_sid`.
-- `tx_edit` переведён на непрозрачный list-scope токен (слот страницы — `"3"` глобально или `"3.<sid>"` для сессии поиска): та же машина просмотра/правки `/transactions` рендерит либо глобальный список, либо отфильтрованную выборку, и «назад» возвращает в нужный — без новых callback-хендлеров, `/transactions` байт-совместим. Отфильтрованные страницы перезапрашивают БД живьём (удаление не оставляет «призраков»). Сессии хранятся по короткому `sid`, TTL-чистка 24ч; при истечении — мягкая деградация на глобальный список.
-- `pylower()` — Unicode-aware SQLite-функция на соединении (встроенный `LOWER` фолдит только ASCII), для регистронезависимого поиска по кириллической заметке; существующие `LOWER`-агрегаты не тронуты.
-- Новое: `transaction_repo.list_by_filters`/`count_by_filters`/`distinct_notes`; `category_repo.list_nonempty_for_chat`; `storage/search_repo.py`; схема `SearchFilter` + протокол `SearchFilterExtractor` + Groq/Gemini-реализации + `FallbackSearchFilterExtractor`; `routers/find.py`; проводка DI и врезка reply-probe в `text.py`.
-- Известное ограничение (осознанно): категория и note_keywords комбинируются по И, чтобы поиск «сужал круг» (через ИЛИ AI возвращал бы почти всё), поэтому затерявшаяся в чужой категории запись (например сигареты, записанные в «Прочее») не подтянется при поиске по «правильной» категории.
-- 40 новых тестов в `test_find.py` (фильтры по каждому полю и комбинации + OR, round-trip scope-токена, CRUD/TTL `search_repo`, схема `SearchFilter`, fallback-экстрактор, ветки хендлера, `distinct_notes`, непустые категории). 227 → 267.
+- Migration `014_find_feature.sql` (schema_version → 14): tables `search_sessions`, `pending_searches`, column `pending_tx_edits.list_sid`.
+- `tx_edit` switched to an opaque list-scope token (the page slot is `"3"` globally or `"3.<sid>"` for a search session): the same `/transactions` view/edit machinery renders either the global list or a filtered selection, and "back" returns to the right one — no new callback handlers, `/transactions` byte-compatible. Filtered pages re-query the DB live (a deletion leaves no "ghosts"). Sessions are stored under a short `sid` with a 24h TTL cleanup; on expiry it degrades gracefully to the global list.
+- `pylower()` — a Unicode-aware SQLite function on the connection (the built-in `LOWER` folds ASCII only), for case-insensitive search over Cyrillic notes; existing `LOWER` aggregates untouched.
+- New: `transaction_repo.list_by_filters`/`count_by_filters`/`distinct_notes`; `category_repo.list_nonempty_for_chat`; `storage/search_repo.py`; the `SearchFilter` schema + `SearchFilterExtractor` protocol + Groq/Gemini implementations + `FallbackSearchFilterExtractor`; `routers/find.py`; DI wiring and a reply probe in `text.py`.
+- Known limitation (deliberate): category and note_keywords are AND-ed so the search "narrows down" (with OR the AI would return almost everything), so a record misfiled under another category (e.g. cigarettes recorded under «Прочее») won't show up when searching by the "right" category.
+- 40 new tests in `test_find.py` (filters on each field and combinations + OR, scope-token round-trip, `search_repo` CRUD/TTL, the `SearchFilter` schema, the fallback extractor, handler branches, `distinct_notes`, non-empty categories). 227 → 267.
 
 ### Why this release
-Feature D из роадмапа: искать и фильтровать транзакции словами, не запоминая синтаксис, переиспользуя UI `/transactions` — бот лишь показывает кандидатов, а удаляет/правит юзер сам (бот не может ошибиться и удалить не то). Один AI-вызов, гейтнутый явным reply, держит нагрузку в пределах бесплатного GROQ. Заземление на реальные заметки/непустые категории убирает ложные «ничего не нашёл», которые всплыли на смоке.
+Feature D from the roadmap: search and filter transactions in words, without memorizing syntax, reusing the `/transactions` UI — the bot only shows candidates and the user deletes/edits them (the bot can't make a mistake and delete the wrong thing). One AI call, gated behind an explicit reply, keeps the load within the free GROQ tier. Grounding in real notes/non-empty categories removes the false "nothing found" results that came up during smoke testing.
 
 ## [v_0.24.0] - 2026-06-15
 ### Added
-- `/chart [day|week|month] [N]` — графики за период + AI-разбор, одним альбомом. Two charts rendered locally with PIL (Pillow is already bundled for the tray icon — no new dependency, exe size unchanged, financial data never leaves the machine): (1) **category breakdown** — horizontal bar per category, two-coloured into ежедневные/разовые by the `is_lump_sum` flag, so a category dominated by a single big one-off (e.g. a kids-camp booking) is obvious at a glance; (2) **daily plan vs actual** — per-day spend bars coloured against that day's adaptive plan (red = over / grey = ≈ / green = under), with the plan line replayed day-by-day from the bot's own `remaining_per_day` (so it bends on income, savings and overspend, matching what the bot actually showed), and income / savings drawn as text+arrow event markers under the dates (markers, not scaled bars — a 17 700 income would flatten the 600/day spend axis). Optional `N` = periods back: `/chart month 1` = previous cycle, `/chart day 29` = the day 29 days ago. Empty period → plain text, no image.
+- `/chart [day|week|month] [N]` — charts for a period plus an AI breakdown, sent as one album. Two charts rendered locally with PIL (Pillow is already bundled for the tray icon — no new dependency, exe size unchanged, financial data never leaves the machine): (1) **category breakdown** — horizontal bar per category, two-coloured into ежедневные/разовые by the `is_lump_sum` flag, so a category dominated by a single big one-off (e.g. a kids-camp booking) is obvious at a glance; (2) **daily plan vs actual** — per-day spend bars coloured against that day's adaptive plan (red = over / grey = ≈ / green = under), with the plan line replayed day-by-day from the bot's own `remaining_per_day` (so it bends on income, savings and overspend, matching what the bot actually showed), and income / savings drawn as text+arrow event markers under the dates (markers, not scaled bars — a 17 700 income would flatten the 600/day spend axis). Optional `N` = periods back: `/chart month 1` = previous cycle, `/chart day 29` = the day 29 days ago. Empty period → plain text, no image.
 - AI advice caption — one occasional call (GROQ primary, Gemini fallback) **per report, never on the per-message hot path** (the constraint that sank Feature C). Fed the full per-category, per-note breakdown so it merges synonymous notes (фарш / фарш куриный), catches waste split across many small differently-named entries (incl. inside «Прочее»), and is given the report type + wallet balance + daily plan so day ≠ week and it never complains about "zero income" on short periods. Tuned to not invent savings when spending is reasonable and not judge sensible durable purchases (good shoes that last) just for being pricey.
 - `/autoreport day|week|month HH:MM|off` (+ bare `/autoreport off`) — opt-in scheduled reports, **off by default**. Each period independent with its own time. Sends the closed-period summary: day → today at HH:MM; week → Monday, for the previous week; month → on payday (or the 1st), for the previous cycle. A background `ReportScheduler` coroutine lives in the bot's event loop (started beside polling, cancelled on shutdown), ticks every 60 s in each chat's timezone, dedups via the `report_sent_state` table (survives restart, no double-send), and stays silent on an empty period (sends nothing rather than "расходов нет").
 - `/charttheme light|dark` — per-chat chart theme, default light.

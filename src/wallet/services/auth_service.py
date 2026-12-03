@@ -1,3 +1,5 @@
+import html
+
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.types import User as TgUser
@@ -23,9 +25,10 @@ def access_request_text(chat: Chat, tg_user: TgUser | None) -> str:
         f"Chat ID: <code>{chat.telegram_chat_id}</code>",
     ]
     if chat.title:
-        lines.append(f"Title: {chat.title}")
+        lines.append(f"Title: {html.escape(chat.title)}")
     if tg_user is not None:
-        lines.append(f"Requested by: {_display_name(tg_user)} (user_id=<code>{tg_user.id}</code>)")
+        name = html.escape(_display_name(tg_user))
+        lines.append(f"Requested by: {name} (user_id=<code>{tg_user.id}</code>)")
     return "\n".join(lines)
 
 

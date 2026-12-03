@@ -68,3 +68,29 @@ def test_transcribe_passes_custom_lang_hint():
     t, fake = _make(returns="купив хліб")
     _run(t.transcribe(b"x", lang_hint="uk"))
     assert fake.last_kwargs["language"] == "uk"
+
+
+def test_transcribe_retries_transient_errors(monkeypatch):
+    import groq
+    import httpx
+
+    from wallet.ai import retry
+
+    waited = []
+
+    async def fake_sleep(seconds):
+        waited.append(seconds)
+
+    monkeypatch.setattr(retry.asyncio, "sleep", fake_sleep)
+    t = GroqWhisperTranscriber(api_key="test")
+    outcomes = [groq.APIConnectionError(request=httpx.Request("POST", "https://api.groq.com/x")), "привет"]
+
+    async def create(**kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    t._client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
+    assert _run(t.transcribe(b"audio")) == "привет"
+    assert waited == [3]

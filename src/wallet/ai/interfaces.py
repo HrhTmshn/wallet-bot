@@ -33,3 +33,7 @@ class AIRateLimited(AIProviderError):
 
 class AIBadResponse(AIProviderError):
     pass
+
+
+class AIProviderDown(AIProviderError):
+    """The service refuses for good: model removed, bad key, no access. Not a transient blip."""

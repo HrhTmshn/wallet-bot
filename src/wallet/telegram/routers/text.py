@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import datetime, timedelta
 from io import BytesIO
 
 from aiogram import Bot, F, Router
@@ -646,6 +647,37 @@ async def _handle_new_category_name(
             logger.exception("edit preview after newcat reply failed")
 
 
+RECEIPT_MAX_AGE = timedelta(days=31)
+
+
+def _drop_bad_receipt_date(t: ParsedTransaction, now: datetime) -> ParsedTransaction:
+    # Some tills print a wrong clock (2018 on a fresh receipt). Such a date hides the
+    # purchase from day/month reports, so fall back to "now" instead.
+    if t.occurred_at is None:
+        return t
+    if now - RECEIPT_MAX_AGE <= t.occurred_at <= now + timedelta(days=1):
+        return t
+    logger.warning("receipt date %s out of range, using now", t.occurred_at.isoformat())
+    return t.model_copy(update={"occurred_at": None})
+
+
+def _match_category_kind(
+    conn: sqlite3.Connection, chat_db_id: int, t: ParsedTransaction
+) -> ParsedTransaction:
+    existing = category_repo.get_by_name(conn, chat_db_id, t.category_name)
+    if existing is None or existing.kind == t.kind:
+        return t
+    same_kind = category_repo.list_for_chat(conn, chat_db_id, kind=t.kind)
+    if not same_kind:
+        return t
+    pick = next((c for c in same_kind if c.name == "Прочее"), same_kind[0])
+    logger.warning(
+        "category %r is %s, tx is %s: using %r",
+        existing.name, existing.kind, t.kind, pick.name,
+    )
+    return t.model_copy(update={"category_name": pick.name, "is_new_category": False})
+
+
 def _build_chat_context(
     conn: sqlite3.Connection, chat_record: Chat
 ) -> ChatContext:
@@ -711,6 +743,10 @@ async def _process_extracted_intent(
         if result.clarification_needed:
             await message.reply(result.clarification_needed)
         return
+
+    if source == "receipt":
+        valid = [_drop_bad_receipt_date(t, now_utc()) for t in valid]
+    valid = [_match_category_kind(conn, chat_record.id, t) for t in valid]
 
     tx_dicts = [t.model_dump(mode="json") for t in valid]
     pending = pending_repo.create(

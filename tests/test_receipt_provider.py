@@ -103,8 +103,15 @@ def test_parse_invalid_json_raises_bad():
         _run(p.parse(b"x", "image/jpeg", _ctx()))
 
 
-def test_parse_rate_limit_propagates():
+def test_parse_rate_limit_propagates(monkeypatch):
     from google.genai import errors as genai_errors
+
+    from wallet.ai import retry
+
+    async def no_sleep(seconds):
+        pass
+
+    monkeypatch.setattr(retry.asyncio, "sleep", no_sleep)
 
     class FakeClient(genai_errors.ClientError):
         def __init__(self):

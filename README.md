@@ -7,7 +7,7 @@ A Python bot for tracking personal and family budgets through Telegram. Understa
 > ⚠️ Disclaimer: This project is for personal home use.
 > - Designed for a single household — the admin manually whitelists every chat from a Telegram DM. There is no public sign-up flow.
 > - Each Telegram chat (private OR group) is an independent budget. A group containing the bot is a shared budget for that group; private chats are personal. There is no cross-chat sharing or "user wallet" hierarchy — if you and your family want a shared budget, you add the bot to a group together.
-> - All AI processing (Whisper STT, Llama text intent, Gemini receipt parsing) goes through external APIs (GROQ + Google AI Studio). Voice clips, message text, and receipt images leave the local machine. Acceptable for personal/family use, not intended for sensitive third-party data.
+> - All AI processing (Whisper STT, gpt-oss text intent, Gemini receipt parsing) goes through external APIs (GROQ + Google AI Studio). Voice clips, message text, and receipt images leave the local machine. Acceptable for personal/family use, not intended for sensitive third-party data.
 > - The bot must have **privacy mode disabled** in `@BotFather` (`/setprivacy` → Disable). Otherwise in groups it only sees messages starting with a command, and free-text transactions like "bought milk 76 grn" are invisible to it.
 
 #### Stack:
@@ -15,7 +15,7 @@ A Python bot for tracking personal and family budgets through Telegram. Understa
 - [Python 3.13](https://www.python.org/downloads/)
 - [aiogram 3.x](https://pypi.org/project/aiogram/) — Telegram framework (async)
 - [SQLite](https://www.sqlite.org/) via stdlib `sqlite3` — single-file local database
-- [GROQ](https://groq.com/) — Whisper Large v3 for voice transcription, Llama 3.3 for text intent extraction
+- [GROQ](https://groq.com/) — Whisper Large v3 for voice transcription, gpt-oss-120b for text intent extraction
 - [Google AI Studio (Gemini)](https://aistudio.google.com/) — `google-genai` SDK; Gemini 2.5 Flash as text-intent fallback, multimodal Gemini reserved for receipts
 - [pystray](https://pypi.org/project/pystray/) + [Pillow](https://pypi.org/project/pillow/) — system tray icon
 - [PyInstaller](https://www.pyinstaller.org/) — executable packaging

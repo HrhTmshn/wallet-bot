@@ -3,7 +3,7 @@ from __future__ import annotations
 import groq
 from pydantic import ValidationError
 
-from wallet.ai.interfaces import AIBadResponse, AIProviderError, AIRateLimited
+from wallet.ai.interfaces import AIBadResponse, AIProviderDown, AIProviderError, AIRateLimited
 from wallet.ai.prompts import (
     ADVICE_SYSTEM_PROMPT,
     SEARCH_SYSTEM_PROMPT,
@@ -16,7 +16,10 @@ from wallet.infra.log import get_logger
 
 logger = get_logger("ai.groq")
 
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+
+# gpt-oss is a reasoning model: keep thinking short (token budget) and out of the response.
+REASONING = {"reasoning_effort": "low", "include_reasoning": False}
 
 
 class GroqIntentExtractor:
@@ -53,6 +56,7 @@ class GroqIntentExtractor:
         try:
             resp = await self._client.chat.completions.create(
                 model=self._model,
+                **REASONING,
                 messages=messages,
                 response_format={"type": "json_object"},
                 temperature=0.2,
@@ -61,6 +65,8 @@ class GroqIntentExtractor:
             raise AIRateLimited(str(e)) from e
         except (groq.APIConnectionError, groq.APITimeoutError) as e:
             raise AIRateLimited(f"transient: {e}") from e
+        except (groq.AuthenticationError, groq.PermissionDeniedError, groq.NotFoundError) as e:
+            raise AIProviderDown(str(e)) from e
         except groq.APIError as e:
             raise AIProviderError(str(e)) from e
 
@@ -104,6 +110,7 @@ class GroqSearchFilterExtractor:
         try:
             resp = await self._client.chat.completions.create(
                 model=self._model,
+                **REASONING,
                 messages=messages,
                 response_format={"type": "json_object"},
                 temperature=0.1,
@@ -112,6 +119,8 @@ class GroqSearchFilterExtractor:
             raise AIRateLimited(str(e)) from e
         except (groq.APIConnectionError, groq.APITimeoutError) as e:
             raise AIRateLimited(f"transient: {e}") from e
+        except (groq.AuthenticationError, groq.PermissionDeniedError, groq.NotFoundError) as e:
+            raise AIProviderDown(str(e)) from e
         except groq.APIError as e:
             raise AIProviderError(str(e)) from e
         content = resp.choices[0].message.content if resp.choices else None
@@ -131,6 +140,7 @@ class GroqAdviceGenerator:
         try:
             resp = await self._client.chat.completions.create(
                 model=self._model,
+                **REASONING,
                 messages=[
                     {"role": "system", "content": ADVICE_SYSTEM_PROMPT},
                     {"role": "user", "content": payload},
@@ -141,6 +151,8 @@ class GroqAdviceGenerator:
             raise AIRateLimited(str(e)) from e
         except (groq.APIConnectionError, groq.APITimeoutError) as e:
             raise AIRateLimited(f"transient: {e}") from e
+        except (groq.AuthenticationError, groq.PermissionDeniedError, groq.NotFoundError) as e:
+            raise AIProviderDown(str(e)) from e
         except groq.APIError as e:
             raise AIProviderError(str(e)) from e
         content = resp.choices[0].message.content if resp.choices else None

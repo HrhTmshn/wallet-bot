@@ -30,6 +30,10 @@ MAX_CATEGORY_CHARS = 30
 
 logger = get_logger("router.tx_edit")
 
+
+def _log_edit(tx_id: int, chat_db_id: int, field: str, old, new) -> None:
+    logger.info("tx edited id=%s chat_db_id=%s %s: %s -> %s", tx_id, chat_db_id, field, old, new)
+
 router = Router(name="tx_edit")
 
 PAGE_SIZE = 10
@@ -240,6 +244,7 @@ async def _act_date_delta(
         current_local = to_local(tx.occurred_at, chat.timezone).replace(hour=12, minute=0, second=0, microsecond=0)
         new_local = current_local + timedelta(days=delta_days)
     transaction_repo.update_occurred_at(conn, tx.id, chat.id, new_local.astimezone(timezone.utc))
+    _log_edit(tx.id, chat.id, "date", tx.occurred_at.isoformat(), new_local.isoformat())
     await _refresh_card(callback, conn, chat, tx.id, scope)
     await callback.answer(f"Дата: {new_local.strftime('%d.%m.%Y')}")
 
@@ -258,6 +263,7 @@ async def _act_category(
         await callback.answer("Категория не найдена", show_alert=True)
         return
     transaction_repo.update_category(conn, tx.id, chat.id, cat.id)
+    _log_edit(tx.id, chat.id, "category_id", tx.category_id, cat.id)
     await _refresh_card(callback, conn, chat, tx.id, scope)
     await callback.answer(f"Категория: {cat.name}")
 
@@ -298,6 +304,7 @@ async def _act_kind(
         return
     reset_lump = (tx.kind == "expense") != (new_kind == "expense")
     transaction_repo.update_kind(conn, tx.id, chat.id, new_kind, reset_lump=reset_lump)
+    _log_edit(tx.id, chat.id, "kind", tx.kind, new_kind)
     await _refresh_card(callback, conn, chat, tx.id, scope)
     await callback.answer(f"Тип: {_KIND_FULL[new_kind]}")
 
@@ -787,6 +794,7 @@ async def _apply_amount(
             )
         return
     transaction_repo.update_amount(conn, edit.transaction_id, chat.id, amount)
+    _log_edit(edit.transaction_id, chat.id, "amount", tx.amount, amount)
     amount_str = hide_money(f"{amount:.2f} {chat.currency}", chat.hide_amounts)
     await _finalize_reply(
         message, edit, conn, chat,
@@ -836,6 +844,7 @@ async def _apply_date(
     transaction_repo.update_occurred_at(
         conn, edit.transaction_id, chat.id, parsed.astimezone(timezone.utc)
     )
+    _log_edit(edit.transaction_id, chat.id, "date", None, parsed.isoformat())
     await _finalize_reply(
         message, edit, conn, chat,
         confirmation=f"✓ Дата: {parsed.strftime('%d.%m.%Y')}",
@@ -868,6 +877,7 @@ async def _apply_new_category(
     else:
         cat = category_repo.create(conn, chat.id, name, tx_kind)
     transaction_repo.update_category(conn, edit.transaction_id, chat.id, cat.id)
+    _log_edit(edit.transaction_id, chat.id, "category_id", None, cat.id)
     await _finalize_reply(
         message, edit, conn, chat,
         confirmation=f"✓ Категория: {esc(cat.name)}",

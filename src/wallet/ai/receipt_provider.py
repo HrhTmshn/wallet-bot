@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from google import genai
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from pydantic import ValidationError
 
-from wallet.ai.interfaces import AIBadResponse, AIProviderError, AIRateLimited
+from wallet.ai.gemini_provider import generate
+from wallet.ai.interfaces import AIBadResponse
 from wallet.ai.prompts import RECEIPT_SYSTEM_PROMPT, build_receipt_user_prompt
 from wallet.ai.schemas import ChatContext, ExtractedIntent
 from wallet.infra.log import get_logger
@@ -33,20 +33,7 @@ class GeminiReceiptParser:
             genai_types.Part.from_bytes(data=image, mime_type=mime),
             build_receipt_user_prompt(ctx),
         ]
-        try:
-            resp = await self._client.aio.models.generate_content(
-                model=self._model,
-                contents=contents,
-                config=config,
-            )
-        except genai_errors.ClientError as e:
-            if getattr(e, "code", None) == 429:
-                raise AIRateLimited(str(e)) from e
-            raise AIProviderError(str(e)) from e
-        except genai_errors.ServerError as e:
-            raise AIRateLimited(f"transient: {e}") from e
-        except genai_errors.APIError as e:
-            raise AIProviderError(str(e)) from e
+        resp = await generate(self._client, self._model, contents, config)
 
         content = resp.text
         if not content:
