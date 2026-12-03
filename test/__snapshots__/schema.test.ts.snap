@@ -1,10 +1,11 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`creates every table of the Python schema 1`] = `
+exports[`creates every table 1`] = `
 [
   "categories",
   "chats",
   "command_order",
+  "fsm_state",
   "pending_extractions",
   "pending_searches",
   "pending_tx_edits",

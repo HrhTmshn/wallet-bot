@@ -3,6 +3,8 @@
 // Same as Python's f"{x:.2f}": round half to even on exact binary ties
 // (x.125, x.375, ...), where Number.prototype.toFixed rounds up.
 export function fixed2(x: number): string {
+  if (Number.isNaN(x)) return 'nan';
+  if (!Number.isFinite(x)) return x > 0 ? 'inf' : '-inf';
   if (Object.is(x, -0)) return '-0.00';
   const scaled = x * 100;
   if (Number.isInteger(x * 8) && !Number.isInteger(x * 4)) {

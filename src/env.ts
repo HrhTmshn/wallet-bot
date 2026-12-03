@@ -7,4 +7,6 @@ export interface Env {
   TG_WEBHOOK_SECRET: string;
   TZ: string;
   CURRENCY: string;
+  // 'off' only for local runs, where updates come from the dev poller.
+  CHECK_TELEGRAM_IP?: string;
 }

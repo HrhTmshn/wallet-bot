@@ -143,3 +143,68 @@ export async function aggregateByCategory(
   const { results } = await db.prepare(sql).bind(...params).all<CategoryTotal>();
   return results;
 }
+
+export interface NewTransaction {
+  chatId: number;
+  categoryId: number;
+  amount: number;
+  kind: TxKind;
+  source: Transaction['source'];
+  occurredAt?: number;
+  rawInput?: string | null;
+  aiConfidence?: number | null;
+  addedByTgUserId?: number | null;
+  isLumpSum?: boolean;
+  note?: string | null;
+}
+
+export async function create(db: D1Database, t: NewTransaction, now: number): Promise<Transaction> {
+  const res = await db
+    .prepare(
+      `INSERT INTO transactions
+         (chat_id, category_id, amount, kind, occurred_at, source,
+          raw_input, ai_confidence, added_by_tg_user_id, created_at,
+          is_lump_sum, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      t.chatId,
+      t.categoryId,
+      t.amount,
+      t.kind,
+      toIso(t.occurredAt ?? now),
+      t.source,
+      t.rawInput ?? null,
+      t.aiConfidence ?? null,
+      t.addedByTgUserId ?? null,
+      toIso(now),
+      t.isLumpSum ? 1 : 0,
+      t.note ?? null,
+    )
+    .run();
+  return (await getById(db, res.meta.last_row_id))!;
+}
+
+async function change(db: D1Database, sql: string, ...params: unknown[]): Promise<boolean> {
+  const res = await db.prepare(sql).bind(...params).run();
+  return res.meta.changes > 0;
+}
+
+export const updateAmount = (db: D1Database, id: number, chatId: number, amount: number) =>
+  change(db, 'UPDATE transactions SET amount = ? WHERE id = ? AND chat_id = ?', amount, id, chatId);
+export const updateNote = (db: D1Database, id: number, chatId: number, note: string | null) =>
+  change(db, 'UPDATE transactions SET note = ? WHERE id = ? AND chat_id = ?', note, id, chatId);
+export const updateOccurredAt = (db: D1Database, id: number, chatId: number, at: number) =>
+  change(db, 'UPDATE transactions SET occurred_at = ? WHERE id = ? AND chat_id = ?', toIso(at), id, chatId);
+export const updateCategory = (db: D1Database, id: number, chatId: number, categoryId: number) =>
+  change(db, 'UPDATE transactions SET category_id = ? WHERE id = ? AND chat_id = ?', categoryId, id, chatId);
+export const updateIsLumpSum = (db: D1Database, id: number, chatId: number, lump: boolean) =>
+  change(db, 'UPDATE transactions SET is_lump_sum = ? WHERE id = ? AND chat_id = ?', lump ? 1 : 0, id, chatId);
+export const remove = (db: D1Database, id: number, chatId: number) =>
+  change(db, 'DELETE FROM transactions WHERE id = ? AND chat_id = ?', id, chatId);
+
+export function updateKind(db: D1Database, id: number, chatId: number, kind: TxKind, resetLump: boolean): Promise<boolean> {
+  return resetLump
+    ? change(db, 'UPDATE transactions SET kind = ?, is_lump_sum = 0 WHERE id = ? AND chat_id = ?', kind, id, chatId)
+    : change(db, 'UPDATE transactions SET kind = ? WHERE id = ? AND chat_id = ?', kind, id, chatId);
+}

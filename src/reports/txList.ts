@@ -2,6 +2,7 @@
 import { ddmm, ddmmyyyy, toLocal } from '../core/clock.ts';
 import { esc, hideMoney } from '../core/format.ts';
 import { fixed2, pyLen, pySlice } from '../core/num.ts';
+import { parseIntPy } from '../core/text.ts';
 import type { Chat, Transaction, TxKind, TxSource } from '../domain/models.ts';
 import * as categoryRepo from '../storage/categories.ts';
 import * as txRepo from '../storage/transactions.ts';
@@ -37,10 +38,12 @@ export interface ListScope {
   sid: string | null;
 }
 
-export function parseScope(token: string): ListScope {
+// null where the original bot would fail to parse the page number.
+export function parseScope(token: string): ListScope | null {
   const dot = token.indexOf('.');
-  if (dot >= 0) return { page: parseInt(token.slice(0, dot), 10), sid: token.slice(dot + 1) };
-  return { page: parseInt(token, 10), sid: null };
+  const page = parseIntPy(dot >= 0 ? token.slice(0, dot) : token);
+  if (page === null) return null;
+  return { page, sid: dot >= 0 ? token.slice(dot + 1) : null };
 }
 
 export function fmtScope(scope: ListScope): string {
