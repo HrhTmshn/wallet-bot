@@ -347,17 +347,20 @@ function pickerKeyboard(pid: number, idx: number, item: ParsedTx, cats: Category
   return kb(rows);
 }
 
-async function getOrCreateCategory(ctx: Ctx, t: ParsedTx): Promise<Category> {
-  const existing = await categories.getByName(ctx.db, ctx.chat.id, t.category_name);
+// byName: the chat's categories, kept up to date as new ones are made.
+async function getOrCreateCategory(ctx: Ctx, byName: Map<string, Category>, t: ParsedTx): Promise<Category> {
+  const existing = byName.get(t.category_name);
   if (existing) {
     if (existing.kind !== t.kind) console.warn(`category kind mismatch: db=${existing.kind} ai=${t.kind}, using db's`);
     if (existing.isArchived) {
       await categories.setArchived(ctx.db, existing.id, false);
-      return (await categories.getById(ctx.db, existing.id))!;
+      existing.isArchived = false;
     }
     return existing;
   }
-  return categories.create(ctx.db, ctx.chat.id, t.category_name, t.kind, ctx.now);
+  const created = await categories.create(ctx.db, ctx.chat.id, t.category_name, t.kind, ctx.now);
+  byName.set(created.name, created);
+  return created;
 }
 
 async function onLump(ctx: Ctx, cb: CallbackQuery): Promise<void> {
@@ -442,31 +445,35 @@ async function onConfirm(ctx: Ctx, cb: CallbackQuery): Promise<void> {
   }
 
   const addedBy = cb.from.id;
+  const byName = await categories.byNameForChat(ctx.db, chat.id);
+  const cats: Category[] = [];
+  for (const t of items) cats.push(await getOrCreateCategory(ctx, byName, t));
+  // A receipt can have a dozen items: all inserts go as one batch.
+  const ids = await txRepo.createMany(
+    ctx.db,
+    items.map((t, i) => ({
+      chatId: chat.id,
+      categoryId: cats[i]!.id,
+      amount: t.amount,
+      kind: t.kind,
+      source: p.source,
+      occurredAt: t.occurred_at === null ? undefined : usToMs(t.occurred_at),
+      rawInput: p.rawText,
+      addedByTgUserId: addedBy,
+      isLumpSum: t.is_lump_sum,
+      note: t.note,
+    })),
+    ctx.now,
+  );
   const saved: [TxKind, number, string, boolean, string | null][] = [];
-  for (const t of items) {
-    const cat = await getOrCreateCategory(ctx, t);
-    const tx = await txRepo.create(
-      ctx.db,
-      {
-        chatId: chat.id,
-        categoryId: cat.id,
-        amount: t.amount,
-        kind: t.kind,
-        source: p.source,
-        occurredAt: t.occurred_at === null ? undefined : usToMs(t.occurred_at),
-        rawInput: p.rawText,
-        addedByTgUserId: addedBy,
-        isLumpSum: t.is_lump_sum,
-        note: t.note,
-      },
-      ctx.now,
-    );
+  items.forEach((t, i) => {
+    const cat = cats[i]!;
     saved.push([t.kind, t.amount, cat.name, t.is_lump_sum, t.note]);
     console.log(
-      `ai-tx created id=${tx.id} chat_db_id=${chat.id} kind=${tx.kind} amount=${pyRepr(tx.amount)} category=${cat.name} ` +
+      `ai-tx created id=${ids[i]} chat_db_id=${chat.id} kind=${t.kind} amount=${pyRepr(t.amount)} category=${cat.name} ` +
         `source=${p.source} lump=${t.is_lump_sum ? 'True' : 'False'}`,
     );
-  }
+  });
   if (!saved.length) {
     if (cb.message) await editText(ctx, cb.message, 'Ничего не сохранено.', null);
     return answerCallback(ctx, cb);

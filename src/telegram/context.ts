@@ -2,6 +2,7 @@ import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@gram
 import { splitFirst } from '../core/text.ts';
 import type { Chat } from '../domain/models.ts';
 import type { Ai } from '../ai/index.ts';
+import type { ChartRenderer } from '../reports/render.ts';
 import type { Api, SendOptions } from './api.ts';
 import type { Fsm } from './fsm.ts';
 
@@ -14,6 +15,7 @@ export interface Ctx {
   chat: Chat;
   fsm: Fsm;
   ai: Ai;
+  charts: ChartRenderer;
   // id for a saved search (random in the bot, fixed in tests)
   newSid: () => string;
 }

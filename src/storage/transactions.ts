@@ -185,6 +185,38 @@ export async function create(db: D1Database, t: NewTransaction, now: number): Pr
   return (await getById(db, res.meta.last_row_id))!;
 }
 
+// Several inserts as one batch (one query against the free plan's 50 per run); returns the new ids.
+export async function createMany(db: D1Database, txs: NewTransaction[], now: number): Promise<number[]> {
+  const stmt = db.prepare(
+    `INSERT INTO transactions
+       (chat_id, category_id, amount, kind, occurred_at, source,
+        raw_input, ai_confidence, added_by_tg_user_id, created_at,
+        is_lump_sum, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING id`,
+  );
+  if (!txs.length) return [];
+  const results = await db.batch<{ id: number }>(
+    txs.map((t) =>
+      stmt.bind(
+        t.chatId,
+        t.categoryId,
+        t.amount,
+        t.kind,
+        toIso(t.occurredAt ?? now),
+        t.source,
+        t.rawInput ?? null,
+        t.aiConfidence ?? null,
+        t.addedByTgUserId ?? null,
+        toIso(now),
+        t.isLumpSum ? 1 : 0,
+        t.note ?? null,
+      ),
+    ),
+  );
+  return results.map((r) => r.results[0]!.id);
+}
+
 async function change(db: D1Database, sql: string, ...params: unknown[]): Promise<boolean> {
   const res = await db.prepare(sql).bind(...params).run();
   return res.meta.changes > 0;
@@ -322,4 +354,85 @@ export async function distinctNotes(db: D1Database, chatId: number, limit = 40):
     .bind(chatId, limit)
     .all<{ note: string; category: string }>();
   return results.map((r) => [r.note, r.category]);
+}
+
+export async function listInPeriod(db: D1Database, chatId: number, start: number, end: number): Promise<Transaction[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM transactions
+       WHERE chat_id = ? AND occurred_at >= ? AND occurred_at < ?
+       ORDER BY occurred_at`,
+    )
+    .bind(chatId, toIso(start), toIso(end))
+    .all<TxRow>();
+  return results.map(rowToTx);
+}
+
+// Wallet balance at each of the moments (operations with occurred_at <= it).
+// One query for all of them: the original asked once per day.
+export async function walletBalancesAt(db: D1Database, chatId: number, moments: number[]): Promise<number[]> {
+  if (!moments.length) return [];
+  const { results } = await db
+    .prepare(
+      `WITH m(i, at) AS (VALUES ${moments.map(() => '(?, ?)').join(', ')})
+       SELECT (SELECT COALESCE(SUM(
+                 CASE kind
+                     WHEN 'income' THEN amount
+                     WHEN 'withdrawal' THEN amount
+                     WHEN 'saving' THEN -amount
+                     WHEN 'expense' THEN -amount
+                     ELSE 0
+                 END), 0)
+               FROM transactions
+               WHERE chat_id = ? AND occurred_at <= m.at) AS bal
+       FROM m ORDER BY m.i`,
+    )
+    .bind(...moments.flatMap((t, i) => [i, toIso(t)]), chatId)
+    .all<{ bal: number }>();
+  return results.map((r) => r.bal);
+}
+
+// [(category, daily_sum, lump_sum)] sorted by total, descending.
+export async function aggregateExpenseSplit(db: D1Database, chatId: number, start: number, end: number): Promise<[string, number, number][]> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.name AS name,
+              COALESCE(SUM(CASE WHEN t.is_lump_sum = 0 THEN t.amount ELSE 0 END), 0) AS daily,
+              COALESCE(SUM(CASE WHEN t.is_lump_sum = 1 THEN t.amount ELSE 0 END), 0) AS lump
+       FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       WHERE t.chat_id = ? AND t.kind = 'expense'
+         AND t.occurred_at >= ? AND t.occurred_at < ?
+       GROUP BY c.name
+       ORDER BY (daily + lump) DESC`,
+    )
+    .bind(chatId, toIso(start), toIso(end))
+    .all<{ name: string; daily: number; lump: number }>();
+  return results.map((r) => [r.name, r.daily, r.lump]);
+}
+
+// Expense notes grouped for the AI advice: [(category, note, is_lump, count, total)].
+export async function aggregateNotesForAdvice(
+  db: D1Database,
+  chatId: number,
+  start: number,
+  end: number,
+): Promise<[string, string, boolean, number, number][]> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.name AS category,
+              COALESCE(NULLIF(TRIM(t.note), ''), '(без заметки)') AS note,
+              t.is_lump_sum AS is_lump,
+              COUNT(*) AS cnt,
+              COALESCE(SUM(t.amount), 0) AS total
+       FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       WHERE t.chat_id = ? AND t.kind = 'expense'
+         AND t.occurred_at >= ? AND t.occurred_at < ?
+       GROUP BY c.name, LOWER(COALESCE(NULLIF(TRIM(t.note), ''), '(без заметки)')), t.is_lump_sum
+       ORDER BY c.name, total DESC`,
+    )
+    .bind(chatId, toIso(start), toIso(end))
+    .all<{ category: string; note: string; is_lump: number; cnt: number; total: number }>();
+  return results.map((r) => [r.category, r.note, Boolean(r.is_lump), r.cnt, r.total]);
 }

@@ -1,6 +1,7 @@
 // One Telegram update: access check, then the routers in the original order.
 import type { Chat as TgChat, Update, User } from '@grammyjs/types';
 import type { Ai } from '../ai/index.ts';
+import type { ChartRenderer } from '../reports/render.ts';
 import type { Chat } from '../domain/models.ts';
 import * as categories from '../storage/categories.ts';
 import * as chats from '../storage/chats.ts';
@@ -27,6 +28,7 @@ export interface Deps {
   adminId: number;
   now: number;
   ai: Ai;
+  charts: ChartRenderer;
   newSid: () => string;
 }
 
@@ -139,7 +141,7 @@ export async function handleUpdate(deps: Deps, update: Update): Promise<void> {
   if (!chat) return;
 
   const fsm = new Fsm(deps.db, tgChat.id, user?.id ?? tgChat.id, deps.now);
-  const ctx: Ctx = { db: deps.db, api: deps.api, now: deps.now, adminId: deps.adminId, update, chat, fsm, ai: deps.ai, newSid: deps.newSid };
+  const ctx: Ctx = { db: deps.db, api: deps.api, now: deps.now, adminId: deps.adminId, update, chat, fsm, ai: deps.ai, charts: deps.charts, newSid: deps.newSid };
   if (update.message) {
     for (const r of ROUTERS) for (const route of r.messages) if (await route(ctx, update.message)) return;
   } else if (update.callback_query) {

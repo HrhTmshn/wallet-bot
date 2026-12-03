@@ -5,6 +5,8 @@ import { fixed2, pad2 } from '../../core/num.ts';
 import { isDigits, parseFloatPy, parseIntPy, splitWords, strip } from '../../core/text.ts';
 import * as chats from '../../storage/chats.ts';
 import * as schedule from '../../storage/schedule.ts';
+import { periodBounds } from '../../reports/charts.ts';
+import { sendReport } from '../../reports/reportSender.ts';
 import { renderBalance, renderDay, renderMonth, renderSavings, renderWeek } from '../../reports/reports.ts';
 import { answer, type CommandObject, type Ctx, matchCommand } from '../context.ts';
 import { type MessageRoute, router } from '../router.ts';
@@ -204,6 +206,20 @@ export const reportsRouter = router({
 
     command('savings', async (ctx, msg) => {
       await answer(ctx, msg, await renderSavings(ctx.db, ctx.chat, ctx.now), { parse_mode: 'HTML' });
+    }),
+
+    command('chart', async (ctx, msg, cmd) => {
+      let period: schedule.Period = 'month';
+      let back = 0;
+      for (const tok of splitWords((cmd.args ?? '').toLowerCase())) {
+        if (Object.hasOwn(CHART_PERIODS, tok)) period = CHART_PERIODS[tok]!;
+        else if (isDigits(tok)) back = parseIntPy(tok)!;
+      }
+      const sent = await sendReport(ctx, ctx.chat, period, back);
+      if (!sent) {
+        const [, , label] = periodBounds(ctx.chat, period, back, ctx.now);
+        await answer(ctx, msg, `За период ${label} расходов нет — графика не будет.`);
+      }
     }),
 
     command('autoreport', async (ctx, msg, cmd) => {

@@ -53,6 +53,12 @@ export async function getByName(db: D1Database, chatId: number, name: string): P
   return row ? rowToCategory(row) : null;
 }
 
+// All of the chat's categories, archived ones too, by name.
+export async function byNameForChat(db: D1Database, chatId: number): Promise<Map<string, Category>> {
+  const { results } = await db.prepare('SELECT * FROM categories WHERE chat_id = ?').bind(chatId).all<CategoryRow>();
+  return new Map(results.map((r) => [r.name, rowToCategory(r)]));
+}
+
 export async function listForChat(db: D1Database, chatId: number, kind?: Category['kind']): Promise<Category[]> {
   let sql = 'SELECT * FROM categories WHERE chat_id = ?';
   const params: (string | number)[] = [chatId];

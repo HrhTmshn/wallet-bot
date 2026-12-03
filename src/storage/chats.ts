@@ -1,7 +1,7 @@
 import { toIso } from '../core/clock.ts';
 import type { Chat } from '../domain/models.ts';
 
-interface ChatRow {
+export interface ChatRow {
   id: number;
   telegram_chat_id: number;
   kind: Chat['kind'];

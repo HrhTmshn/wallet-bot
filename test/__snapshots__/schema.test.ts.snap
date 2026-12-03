@@ -4,6 +4,7 @@ exports[`creates every table 1`] = `
 [
   "ai_down_alerts",
   "categories",
+  "chart_guard",
   "chats",
   "command_order",
   "fsm_state",

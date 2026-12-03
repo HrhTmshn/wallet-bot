@@ -12,6 +12,8 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
     "@cloudflare/workers-types": "^5.20261202.1",
+    "@expo-google-fonts/noto-sans": "^0.4.2",
+    "@expo-google-fonts/noto-sans-math": "^0.4.2",
     "@grammyjs/types": "^5.2.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",

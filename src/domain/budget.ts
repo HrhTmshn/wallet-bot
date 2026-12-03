@@ -20,6 +20,10 @@ export class CycleBudget {
     return this.incomeTotal - this.savingTotal;
   }
 
+  get availableForDaily(): number {
+    return this.available - this.lumpTotal;
+  }
+
   get remaining(): number {
     return this.available - this.expenseTotal;
   }

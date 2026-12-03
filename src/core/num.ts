@@ -16,6 +16,31 @@ export function fixed2(x: number): string {
   return x.toFixed(2);
 }
 
+// Python round(x) to an integer: half to even.
+export function pyRound(x: number): number {
+  const f = Math.floor(x);
+  const d = x - f;
+  if (d > 0.5) return f + 1;
+  if (d < 0.5) return f;
+  return f % 2 === 0 ? f : f + 1;
+}
+
+// Python f"{x:.0f}".
+export function fixed0(x: number): string {
+  if (Number.isNaN(x)) return 'nan';
+  if (!Number.isFinite(x)) return x > 0 ? 'inf' : '-inf';
+  const n = pyRound(x);
+  return n === 0 && (x < 0 || Object.is(x, -0)) ? '-0' : String(n);
+}
+
+// Python f"{x:,.0f}" with another thousands separator (charts use a no-break space).
+export function groupedInt(x: number, sep = String.fromCharCode(0xa0)): string {
+  const s = fixed0(x);
+  const neg = s.startsWith('-');
+  const digits = neg ? s.slice(1) : s;
+  return (neg ? '-' : '') + digits.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+}
+
 // Python's sum() over floats (3.12+ uses Neumaier compensated summation).
 export function pySum(values: Iterable<number>): number {
   let total = 0;

@@ -4,6 +4,9 @@ import { geminiHttpGenerate } from './ai/gemini.ts';
 import { groqHttpChat, groqHttpTranscribe } from './ai/groq.ts';
 import { type Ai, DownAlerts, makeAi } from './ai/index.ts';
 import type { Env } from './env.ts';
+import { guardedRenderer } from './reports/render.ts';
+import { drawPng } from './reports/resvg.ts';
+import { cleanup, runTick } from './reports/scheduler.ts';
 import * as chats from './storage/chats.ts';
 import { Api, HttpTransport } from './telegram/api.ts';
 import { handleUpdate } from './telegram/bot.ts';
@@ -71,6 +74,7 @@ async function processUpdate(env: Env, update: Update, started: number): Promise
         adminId: Number(env.TELEGRAM_ADMIN_ID),
         now: started,
         ai: makeAiFor(env, api, deadlineBudget(started + UPDATE_BUDGET_MS)),
+        charts: guardedRenderer(env.DB, Date.now, drawPng),
         newSid,
       },
       update,
@@ -105,5 +109,21 @@ export default {
     if (req.method === 'POST' && url.pathname === '/tg/webhook') return onWebhook(req, env, ctx);
     return new Response('not found', { status: 404 });
   },
-  async scheduled(_controller: ScheduledController, _env: Env, _ctx: ExecutionContext): Promise<void> {},
+  // Every minute: auto-reports that are due; once an hour also old previews/searches.
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    const now = controller.scheduledTime;
+    const api = makeApi(env);
+    try {
+      await runTick({
+        db: env.DB,
+        api,
+        ai: makeAiFor(env, api, deadlineBudget(Date.now() + UPDATE_BUDGET_MS)),
+        charts: guardedRenderer(env.DB, Date.now, drawPng),
+        now,
+      });
+      if (new Date(now).getUTCMinutes() === 0) await cleanup(env.DB, now);
+    } catch (e) {
+      console.error('scheduled run failed:', e);
+    }
+  },
 } satisfies ExportedHandler<Env>;
