@@ -71,7 +71,7 @@ def test_filter_amount_max(conn, chat, seeded):
 
 def test_filter_amount_min(conn, chat, seeded):
     flt = TransactionFilter(amount_min=200)
-    assert transaction_repo.count_by_filters(conn, chat.id, flt) == 2  # мясо 200, зп 25000
+    assert transaction_repo.count_by_filters(conn, chat.id, flt) == 2  # meat 200, salary 25000
 
 
 def test_filter_amount_exact_range(conn, chat, seeded):
@@ -96,7 +96,7 @@ def test_filter_date_range(conn, chat, seeded):
     flt = TransactionFilter(
         date_start=base - timedelta(days=2), date_end=base + timedelta(seconds=1)
     )
-    # хлеб (base), Lucky Strike (base-1d), зп (base) → 3
+    # bread (base), Lucky Strike (base-1d), salary (base) → 3
     assert transaction_repo.count_by_filters(conn, chat.id, flt) == 3
 
 
@@ -125,17 +125,17 @@ def test_filter_category_not_found_yields_zero(conn, chat, seeded):
 
 
 def test_filter_note_keywords_or(conn, chat, seeded):
-    # два варианта написания/синонима объединяются по ИЛИ
+    # two spellings/synonyms are OR-ed
     flt = TransactionFilter(note_keywords=["стики", "Lucky"])
     rows = transaction_repo.list_by_filters(conn, chat.id, flt, limit=10)
     assert {t.note for t in rows} == {"стики", "Lucky Strike"}
 
 
 def test_filter_note_keywords_and_category(conn, chat, seeded):
-    # note_keywords ИЛИ между собой, но И с категорией
+    # note_keywords OR-ed among themselves, but AND-ed with the category
     flt = TransactionFilter(note_keywords=["стики", "хлеб"], category_name="Сигареты")
     rows = transaction_repo.list_by_filters(conn, chat.id, flt, limit=10)
-    assert {t.note for t in rows} == {"стики"}  # хлеб в Еде отсечён категорией
+    assert {t.note for t in rows} == {"стики"}  # bread in «Еда» is cut off by the category
 
 
 def test_distinct_notes_returns_notes_with_category(conn, chat, seeded):
@@ -143,7 +143,7 @@ def test_distinct_notes_returns_notes_with_category(conn, chat, seeded):
     pairs = dict(notes)
     assert pairs["Мясо куриное"] == "Еда"
     assert pairs["Lucky Strike"] == "Сигареты"
-    assert len(notes) == 5  # все 5 заметок уникальны
+    assert len(notes) == 5  # all 5 notes are distinct
 
 
 def test_distinct_notes_respects_limit(conn, chat, seeded):
@@ -151,12 +151,12 @@ def test_distinct_notes_respects_limit(conn, chat, seeded):
 
 
 def test_nonempty_categories_exclude_empty(conn, chat, seeded):
-    # пустую категорию (без транзакций) в поисковый контекст не отдаём
-    category_repo.create(conn, chat.id, "ЖКХ", "expense")  # без транзакций
+    # an empty category (no transactions) is not passed to the search context
+    category_repo.create(conn, chat.id, "ЖКХ", "expense")  # no transactions
     names = {c.name for c in category_repo.list_nonempty_for_chat(conn, chat.id)}
     assert names == {"Еда", "Сигареты", "Зарплата"}
     assert "ЖКХ" not in names
-    # intake-список (все категории) пустую по-прежнему видит
+    # the intake list (all categories) still sees the empty one
     all_names = {c.name for c in category_repo.list_for_chat(conn, chat.id)}
     assert "ЖКХ" in all_names
 
@@ -384,7 +384,7 @@ def test_reply_single_result_shows_card(conn, chat, seeded):
     assert _handle(msg, conn, chat, extractor) is True
     assert len(msg.edits) == 1
     assert "Мясо куриное" in msg.edits[0]
-    # сессия создана
+    # session created
     assert conn.execute("SELECT COUNT(*) FROM search_sessions").fetchone()[0] == 1
 
 
@@ -409,7 +409,7 @@ def test_reply_infra_error_keeps_pending(conn, chat, seeded):
     msg = _FakeMessage(reply_to_id=106)
     extractor = _SearchFailing(AIRateLimited("429"))
     assert _handle(msg, conn, chat, extractor) is True
-    # приглашение не мутировано, pending жив для повторной попытки
+    # prompt not mutated, pending alive for a retry
     assert not msg.edits
     assert msg.replies
     assert search_repo.find_pending(conn, chat.id, 106) is True

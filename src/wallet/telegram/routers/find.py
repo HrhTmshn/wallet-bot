@@ -63,7 +63,7 @@ async def maybe_handle_find_reply(
     try:
         flt_ai = await search_extractor.extract_filter(text, ctx)
     except AIRateLimited:
-        # инфра-сбой: приглашение не трогаем, pending жив — можно ответить повторно
+        # infrastructure failure: leave the prompt alone, pending stays alive — can reply again
         await message.reply("Сервис поиска занят. Ответь на то же сообщение ещё раз через минуту.")
         return True
     except (AIBadResponse, AIProviderError):
@@ -71,7 +71,7 @@ async def maybe_handle_find_reply(
         await message.reply("Не получилось разобрать запрос. Ответь ещё раз или вызови /find заново.")
         return True
 
-    # запрос интерпретирован — гасим pending и мутируем само сообщение-приглашение
+    # query interpreted — drop the pending and mutate the prompt message itself
     search_repo.delete_pending(conn, chat.id, prompt_msg_id)
 
     if flt_ai.clarification_needed:
@@ -104,10 +104,10 @@ async def maybe_handle_find_reply(
 
 
 async def _show(message: Message, text: str, kb=None) -> None:
-    """Мутировать сообщение-приглашение (reply target) результатом поиска.
+    """Mutate the prompt message (reply target) into the search result.
 
-    Так юзер не думает, что можно ответить на него ещё раз. Фолбэк — новое
-    сообщение, если редактирование не прошло (старое/удалено).
+    So the user doesn't think they can reply to it again. Falls back to a new
+    message if the edit fails (message too old/deleted).
     """
     target = message.reply_to_message
     if target is not None:

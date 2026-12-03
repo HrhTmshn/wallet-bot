@@ -1,6 +1,6 @@
-"""PIL-рендер графиков отчёта: состав расходов (разовые/ежедневные) и дневной
-план vs факт с метками доход/копилка. Рендер в память (bytes), без файлов на диск.
-Движок — Pillow (уже в бандле, exe не растёт). Только Windows-окружение."""
+"""PIL rendering of report charts: expense breakdown (one-off/daily) and daily
+plan vs actual with income/savings markers. Rendered to memory (bytes), no files on disk.
+Engine is Pillow (already bundled, the exe doesn't grow). Windows environment only."""
 from __future__ import annotations
 
 import datetime as dt
@@ -24,7 +24,7 @@ DAILY_C = (66, 133, 244)
 LUMP_C = (245, 158, 35)
 GREEN, RED, GREY = (38, 174, 96), (235, 80, 70), (170, 170, 170)
 INCOME_C, SAVE_C, WITHDRAW_C = (66, 133, 244), (142, 68, 173), (26, 160, 160)
-_TOL = 0.15  # допуск «по плану» для нейтрального цвета
+_TOL = 0.15  # "on plan" tolerance for the neutral colour
 _LEGEND = [("↑ доход", INCOME_C), ("↓ в копилку", SAVE_C), ("↑ из копилки", WITHDRAW_C)]
 
 
@@ -55,7 +55,7 @@ def _png(img: Image.Image) -> bytes:
 
 
 def period_bounds(chat, period: str, back: int = 0) -> tuple[dt.datetime, dt.datetime, str]:
-    """Границы периода в UTC + локальная подпись. back = на сколько периодов назад."""
+    """Period bounds in UTC plus a local label. back = how many periods back."""
     tz_name = chat.timezone
     tz = ZoneInfo(tz_name)
     utc = dt.timezone.utc
@@ -73,7 +73,7 @@ def period_bounds(chat, period: str, back: int = 0) -> tuple[dt.datetime, dt.dat
         start_local = dt.datetime(s.year, s.month, s.day, tzinfo=tz)
         end_local = start_local + dt.timedelta(days=7)
         start, end = start_local.astimezone(utc), end_local.astimezone(utc)
-    elif chat.pay_day is None:  # календарный месяц со сдвигом
+    elif chat.pay_day is None:  # calendar month with an offset
         idx = now_local.year * 12 + (now_local.month - 1) - back
         y, m = divmod(idx, 12)
         m += 1
@@ -81,7 +81,7 @@ def period_bounds(chat, period: str, back: int = 0) -> tuple[dt.datetime, dt.dat
         ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
         end_local = dt.datetime(ny, nm, 1, tzinfo=tz)
         start, end = start_local.astimezone(utc), end_local.astimezone(utc)
-    else:  # зарплатный цикл со сдвигом назад через ref
+    else:  # pay cycle, shifted back via ref
         start, end = clock.cycle_bounds_utc(tz_name, chat.pay_day)
         for _ in range(back):
             ref = start - dt.timedelta(days=1)
@@ -93,10 +93,10 @@ def period_bounds(chat, period: str, back: int = 0) -> tuple[dt.datetime, dt.dat
     return start, end, label
 
 
-# ---------- состав расходов (двухцветный бар) ----------
+# ---------- expense breakdown (two-colour bar) ----------
 
 def render_breakdown(rows: list[tuple[str, float, float]], currency: str, title: str, theme: str) -> bytes:
-    """rows: [(category, daily_sum, lump_sum), ...] по убыванию суммы."""
+    """rows: [(category, daily_sum, lump_sum), ...] sorted by total, descending."""
     t = THEMES.get(theme, THEMES["light"])
     n = len(rows)
     W, H = 920, 120 + 56 * n + 20
@@ -129,7 +129,7 @@ def render_breakdown(rows: list[tuple[str, float, float]], currency: str, title:
     return _png(img)
 
 
-# ---------- дневной план vs факт + события ----------
+# ---------- daily plan vs actual + events ----------
 
 def _gather_plan_series(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime):
     tz = chat.timezone
@@ -141,7 +141,7 @@ def _gather_plan_series(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime
 
     exp = defaultdict(float)
     inc = defaultdict(float)
-    sav = defaultdict(float)  # нетто saving−withdrawal за день
+    sav = defaultdict(float)  # net saving − withdrawal for the day
     for tx in transaction_repo.list_in_period(conn, chat.id, start_utc, end_utc):
         day = clock.to_local(tx.occurred_at, tz).date()
         if tx.kind == "expense" and not tx.is_lump_sum:
@@ -186,7 +186,7 @@ def _gather_plan_series(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime
 
 def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title: str, theme: str) -> bytes | None:
     days, plan, actual, ti, events = _gather_plan_series(conn, chat, start_utc, end_utc)
-    if ti < 1:  # меньше двух прошедших дней — тренда нет
+    if ti < 1:  # fewer than two past days — no trend
         return None
     t = THEMES.get(theme, THEMES["light"])
     W, H = 960, 560
@@ -208,7 +208,7 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
     bw = (R - L) / m
     show_inline_events = m <= 10
     axf = _font(13)
-    use_ddmm = bw >= d.textlength("00.00", font=axf) + 4  # иначе только число (месяц в шапке)
+    use_ddmm = bw >= d.textlength("00.00", font=axf) + 4  # otherwise just the day (the month is in the header)
     for i in range(m):
         day = days[i]
         x = L + bw * i + bw * 0.25
@@ -254,7 +254,7 @@ def render_plan(conn, chat, start_utc: dt.datetime, end_utc: dt.datetime, title:
     return _png(img)
 
 
-# ---------- точная ASCII-разбивка по категориям (в коде, не AI) ----------
+# ---------- exact ASCII breakdown by category (in code, not AI) ----------
 
 def ascii_breakdown(rows: list[tuple[str, float, float]], currency: str, width: int = 10) -> str:
     total = sum(dl + lp for _, dl, lp in rows) or 1.0

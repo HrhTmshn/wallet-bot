@@ -1,8 +1,8 @@
 from aiogram.types import BotCommand
 
-# (имя, описание) в дефолтном порядке важности — так команды показываются
-# в подсказке по слешу. Тоггл-команды (/hide, /silent, /hidesavings,
-# /charttheme, /autoreport) намеренно не в меню — они под /settings.
+# (name, description) in the default order of importance — the order shown
+# in the slash suggestions. Toggle commands (/hide, /silent, /hidesavings,
+# /charttheme, /autoreport) are deliberately left out — they live under /settings.
 USER_COMMANDS: list[tuple[str, str]] = [
     ("balance", "Где я по бюджету"),
     ("add", "Добавить транзакцию вручную"),
@@ -22,7 +22,7 @@ USER_COMMANDS: list[tuple[str, str]] = [
     ("cancel", "Отменить активный диалог"),
 ]
 
-# Дополнительные команды для меню админа (через BotCommandScopeChat).
+# Extra commands for the admin's menu (via BotCommandScopeChat).
 ADMIN_COMMANDS: list[tuple[str, str]] = [
     ("chats", "Список всех чатов со статусами"),
     ("block", "Заблокировать чат: /block <id>"),

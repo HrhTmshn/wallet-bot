@@ -54,8 +54,8 @@ def _panel_markup(
     chat: Chat, schedule: dict[str, tuple[int, int]]
 ) -> InlineKeyboardMarkup:
     theme_word = _THEME_WORD.get(chat.chart_theme, chat.chart_theme)
-    # Короткие настройки — по 2 в ряд, чтобы шапка со значениями не уезжала вверх.
-    # Авто-отчёты оставляем по одному: подписи длинные (период + время + действие).
+    # Short settings go 2 per row, so the header with the values doesn't scroll away.
+    # Auto-reports stay one per row: the labels are long (period + time + action).
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text=f"🔕 Тихий: {_onoff(chat.silent)}", callback_data="set:tog:silent"),
@@ -77,7 +77,7 @@ def _panel_markup(
         else:
             label = f"📊 {_PERIOD_LABEL[period]} — включить"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"set:ar:{period}")])
-    # Категории и порядок команд — отдельные UI (свои роутеры ловят "cat:"/"cmd:").
+    # Categories and command order are separate UIs (their routers catch "cat:"/"cmd:").
     rows.append([
         InlineKeyboardButton(text="📂 Категории", callback_data="cat:list"),
         InlineKeyboardButton(text="📋 Порядок команд", callback_data="cmd:list"),

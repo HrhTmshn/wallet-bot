@@ -1,5 +1,5 @@
-"""Сборка и отправка отчёта-графика (2 картинки альбомом + AI-совет).
-Общий путь для команды /chart и для шедулера авто-отчётов."""
+"""Build and send a chart report (2 images as an album + AI advice).
+Shared path for the /chart command and the auto-report scheduler."""
 from __future__ import annotations
 
 import sqlite3
@@ -18,7 +18,7 @@ from wallet.telegram.format import esc
 
 logger = get_logger("report_sender")
 
-_CAPTION_LIMIT = 1024  # лимит подписи к фото в Telegram
+_CAPTION_LIMIT = 1024  # Telegram's photo caption limit
 
 
 async def send_report(
@@ -29,7 +29,7 @@ async def send_report(
     back: int,
     advice_generator: AdviceGenerator,
 ) -> bool:
-    """Возвращает False, если за период нет расходов (ничего не отправлено)."""
+    """Return False if the period has no expenses (nothing sent)."""
     start, end, label = charts.period_bounds(chat, period, back)
     split = transaction_repo.aggregate_expense_split(conn, chat.id, start, end)
     if not split:
@@ -77,7 +77,7 @@ async def send_report(
         ]
         await bot.send_media_group(chat_id, media)
 
-    if caption and caption_inline is None:  # совет длиннее лимита подписи — отдельно
+    if caption and caption_inline is None:  # advice longer than the caption limit — send it separately
         await bot.send_message(chat_id, caption, parse_mode=cap_parse)
     return True
 
@@ -87,7 +87,7 @@ async def _advice(
     days, notes, advice_generator,
 ) -> str | None:
     income = saved = available_daily = wallet_balance = daily_plan = None
-    if back == 0:  # «текущий» баланс/план осмысленны только для актуального периода
+    if back == 0:  # the "current" balance/plan only make sense for the current period
         budget = build_cycle_budget(
             conn, chat.id, chat.timezone, chat.pay_day, max_daily_plan=chat.max_daily_plan
         )

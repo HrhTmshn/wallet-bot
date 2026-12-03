@@ -163,12 +163,12 @@ def check_today_spend(
     )
 
 
-# Деньги не создаются из ниоткуда: ни кошелёк, ни накопления не могут уйти в минус.
-_NEG_EPS = 0.005  # пол-копейки, чтобы float не давал ложных блоков
+# Money doesn't appear out of thin air: neither the wallet nor savings may go negative.
+_NEG_EPS = 0.005  # half a kopeck, so float noise doesn't cause false blocks
 
 
 def kind_delta(kind: str, amount: float) -> tuple[float, float]:
-    """Как операция меняет (кошелёк, накопления)."""
+    """How an operation changes (wallet, savings)."""
     return {
         "income": (amount, 0.0),
         "expense": (-amount, 0.0),
@@ -183,7 +183,7 @@ class ConservationCheck:
     wallet_after: float
     savings_after: float
     violated: str | None  # "wallet" | "savings" | None
-    wallet_base: float  # баланс до проверяемых операций (для сообщений/подсказок)
+    wallet_base: float  # balance before the checked operations (for messages/hints)
     savings_base: float
 
 
@@ -196,10 +196,10 @@ def check_conservation(
     *,
     replace: tuple[str, float] | None = None,
 ) -> ConservationCheck:
-    """Не уведут ли операции `items` кошелёк или накопления в минус.
+    """Whether operations `items` would push the wallet or savings below zero.
 
-    `replace` — для правки существующей транзакции: её прежний вклад
-    вычитается из базы, потом применяется новый.
+    `replace` is for editing an existing transaction: its previous contribution
+    is subtracted from the base first, then the new one is applied.
     """
     budget = build_cycle_budget(conn, chat_id, tz_name, pay_day)
     cur_w, cur_s = budget.wallet_balance, budget.savings_balance
@@ -208,17 +208,17 @@ def check_conservation(
         dw, ds = kind_delta(*replace)
         wallet -= dw
         savings -= ds
-    base_w, base_s = wallet, savings  # без редактируемой tx — для потолка/сообщений
+    base_w, base_s = wallet, savings  # without the edited tx — for the cap/messages
     for kind, amount in items:
         dw, ds = kind_delta(kind, amount)
         wallet += dw
         savings += ds
-    # Виним только тот баланс, который операция реально уводит вниз ОТНОСИТЕЛЬНО
-    # текущего состояния. Заранее отрицательный баланс (например, копилка из
-    # старых тест-данных) не должен блокировать операции, которые его не
-    # ухудшают — иначе расход «спотыкается» о минусовую копилку, к которой он
-    # отношения не имеет. Сравнение с cur_*, а не с base_* (важно для правок:
-    # base убирает старый вклад целиком и исказил бы «стало хуже»).
+    # Blame only the balance that the operation actually pushes down RELATIVE to
+    # the current state. An already negative balance (e.g. savings from old
+    # test data) must not block operations that don't make it worse —
+    # otherwise an expense "trips" over a negative savings jar it has nothing
+    # to do with. Compare against cur_*, not base_* (matters for edits:
+    # base drops the old contribution entirely and would distort "got worse").
     wallet_bad = wallet < -_NEG_EPS and wallet < cur_w - _NEG_EPS
     savings_bad = savings < -_NEG_EPS and savings < cur_s - _NEG_EPS
     violated = "wallet" if wallet_bad else ("savings" if savings_bad else None)
@@ -235,9 +235,9 @@ def check_conservation(
 def max_editable_amount(
     base_wallet: float, base_savings: float, kind: str
 ) -> float | None:
-    """Верхняя граница суммы, при которой оба баланса остаются ≥ 0.
+    """Upper bound on the amount that keeps both balances >= 0.
 
-    None — если верхней границы нет (income только пополняет кошелёк).
+    None if there is no upper bound (income only adds to the wallet).
     """
     if kind in ("expense", "saving"):
         return max(0.0, base_wallet)

@@ -75,10 +75,10 @@ def test_panel_all_off_default():
     assert "🙈 Скрывать суммы — выкл" in text
     assert "🐷 Скрывать копилку — выкл" in text
     assert "🎨 Тема графиков — светлая" in text
-    # все авто-отчёты выключены
+    # all auto-reports off
     assert "• День — выкл" in text
     assert "• Месяц — выкл" in text
-    # каждый период предлагает «включить»
+    # every period offers "enable"
     texts = _button_texts(markup)
     assert "📊 День — включить" in texts
     assert "📊 Месяц — включить" in texts
@@ -122,7 +122,7 @@ def test_schedule_map_from_db():
 def test_panel_markup_has_one_row_per_period_plus_toggles():
     chat = _chat()
     markup = _panel_markup(chat, {})
-    # 2 ряда тогглов (по 2) + payday/maxplan ряд + 3 периода + cat/cmd ряд + Закрыть = 8 рядов
+    # 2 toggle rows (2 each) + payday/maxplan row + 3 periods + cat/cmd row + Close = 8 rows
     assert len(markup.inline_keyboard) == 8
     cbs = [b.callback_data for row in markup.inline_keyboard for b in row]
     assert {"set:tog:silent", "set:tog:hide", "set:tog:savings", "set:tog:theme",

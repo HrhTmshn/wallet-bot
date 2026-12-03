@@ -35,7 +35,7 @@ def test_admin_menu_is_user_plus_admin_in_order():
     user = commands.user_menu()
     full = commands.admin_menu()
     assert len(full) == len(commands.USER_COMMANDS) + len(commands.ADMIN_COMMANDS)
-    # пользовательские идут первыми и в том же порядке
+    # user commands come first and in the same order
     assert [c.command for c in full[: len(user)]] == [c.command for c in user]
     assert [c.command for c in full[len(user):]] == [n for n, _ in commands.ADMIN_COMMANDS]
 

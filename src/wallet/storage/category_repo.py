@@ -62,11 +62,11 @@ def list_for_chat(
 def list_nonempty_for_chat(
     conn: sqlite3.Connection, chat_id: int
 ) -> list[Category]:
-    """Активные категории, в которых есть хотя бы одна транзакция.
+    """Active categories that have at least one transaction.
 
-    Для поискового AI: бессмысленно (и вредно) предлагать категорию без
-    транзакций — искать в ней нечего, а AI может выбрать пустую вместо той,
-    где реально лежат записи.
+    For the search AI: offering a category with no transactions is pointless
+    (and harmful) — there's nothing to find in it, and the AI may pick the empty
+    one instead of the one that actually holds the records.
     """
     rows = conn.execute(
         """SELECT c.* FROM categories c
@@ -81,7 +81,7 @@ def list_nonempty_for_chat(
 def list_with_counts(
     conn: sqlite3.Connection, chat_id: int
 ) -> list[tuple[Category, int]]:
-    """Активные категории чата с числом транзакций в каждой."""
+    """Active categories of a chat with the transaction count of each."""
     rows = conn.execute(
         """SELECT c.*, COUNT(t.id) AS tx_count
            FROM categories c

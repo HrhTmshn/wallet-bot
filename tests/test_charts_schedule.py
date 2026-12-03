@@ -35,7 +35,7 @@ def test_migration_reaches_v13_and_tables():
     assert c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] >= 13
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"report_schedule", "report_sent_state"} <= tables
-    # новая колонка chart_theme
+    # new chart_theme column
     cols = {r[1] for r in c.execute("PRAGMA table_info(chats)")}
     assert "chart_theme" in cols
 
@@ -47,7 +47,7 @@ def test_report_repo_roundtrip():
     assert report_repo.list_for_chat(c, 1) == [("day", 22, 30), ("month", 21, 0)]
     assert (1, "month", 21, 0) in report_repo.all_enabled(c)
 
-    # обновление того же периода не плодит дубль
+    # updating the same period doesn't create a duplicate
     report_repo.set_schedule(c, 1, "day", 9, 5)
     assert ("day", 9, 5) in report_repo.list_for_chat(c, 1)
     assert len(report_repo.list_for_chat(c, 1)) == 2
@@ -74,10 +74,10 @@ def test_should_fire_daily():
     after = datetime(2026, 6, 15, 22, 30, tzinfo=timezone.utc)
     assert _should_fire(chat, "day", 22, 0, before, None) == (False, 0)
     assert _should_fire(chat, "day", 22, 0, after, None) == (True, 0)
-    # уже слали сегодня
+    # already sent today
     sent_today = datetime(2026, 6, 15, 22, 5, tzinfo=timezone.utc)
     assert _should_fire(chat, "day", 22, 0, after, sent_today) == (False, 0)
-    # слали вчера — снова можно
+    # sent yesterday — allowed again
     sent_yest = datetime(2026, 6, 14, 22, 5, tzinfo=timezone.utc)
     assert _should_fire(chat, "day", 22, 0, after, sent_yest) == (True, 0)
 
@@ -117,10 +117,10 @@ def test_period_bounds_week_offset():
 
 
 def test_period_bounds_month_prev_is_contiguous():
-    chat = _chat()  # календарный месяц (pay_day=None)
+    chat = _chat()  # calendar month (pay_day=None)
     m0s, _, _ = period_bounds(chat, "month", 0)
     _, m1e, _ = period_bounds(chat, "month", 1)
-    assert m1e == m0s  # прошлый месяц заканчивается там, где начинается текущий
+    assert m1e == m0s  # the previous month ends where the current one starts
 
 
 # ---------- parsers ----------
@@ -151,7 +151,7 @@ def test_advice_payload_day_has_no_income_line():
         wallet_balance=2000, daily_plan=250,
     )
     assert "Тип отчёта: день" in out
-    assert "За цикл:" not in out  # для дня строки дохода за цикл нет
+    assert "За цикл:" not in out  # a day report has no income-for-cycle line
     assert "дневной план" in out.lower()
 
 

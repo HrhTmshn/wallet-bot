@@ -1,6 +1,6 @@
-"""Фоновый шедулер авто-отчётов. Живёт в том же event loop, что и polling.
-Просыпается раз в минуту, по таймзоне каждого чата проверяет «пора?», шлёт итог
-закрытого периода, дедуп через report_sent_state (переживает рестарт)."""
+"""Background auto-report scheduler. Lives in the same event loop as polling.
+Wakes up once a minute, checks "is it time?" in each chat's timezone, sends the summary
+of the closed period, dedups via report_sent_state (survives a restart)."""
 from __future__ import annotations
 
 import asyncio
@@ -72,8 +72,8 @@ class ReportScheduler:
                 logger.exception(
                     "auto-report failed chat=%s period=%s", chat_id, period
                 )
-            # Фиксируем попытку всегда (в т.ч. пустой период / ошибку) — иначе
-            # шедулер ретраил бы каждую минуту до конца суток.
+            # Always record the attempt (including an empty period / an error) — otherwise
+            # the scheduler would retry every minute until the end of the day.
             report_repo.set_last_sent(self._conn, chat_id, period, now)
 
 
@@ -86,13 +86,13 @@ def _should_fire(
     if (now_local.hour, now_local.minute) < (hour, minute):
         return (False, 0)
     if last_sent is not None and clock.to_local(last_sent, tz).date() >= now_local.date():
-        return (False, 0)  # уже отправляли сегодня
+        return (False, 0)  # already sent today
     if period == "day":
-        return (True, 0)  # сегодня
+        return (True, 0)  # today
     if period == "week":
-        return (now_local.weekday() == 0, 1)  # понедельник → за прошлую неделю
+        return (now_local.weekday() == 0, 1)  # Monday → for the previous week
     if period == "month":
         payday = chat.pay_day or 1
         last_day = calendar.monthrange(now_local.year, now_local.month)[1]
-        return (now_local.day == min(payday, last_day), 1)  # день зарплаты → за прошлый цикл
+        return (now_local.day == min(payday, last_day), 1)  # payday → for the previous cycle
     return (False, 0)

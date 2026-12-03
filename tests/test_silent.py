@@ -71,7 +71,7 @@ def test_middleware_unknown_chat_keeps_sound():
 
 
 def test_middleware_does_not_override_explicit_false():
-    # Проактивное сообщение в silent-чате: явный False не перезаписывается.
+    # A proactive message in a silent chat: an explicit False is not overwritten.
     conn = _conn()
     _active_chat(conn, 202, silent=True)
     mw = SilentSessionMiddleware(conn)

@@ -117,7 +117,7 @@ def _active(hide: bool):
 
 
 def test_ai_preview_shows_amount_even_when_hidden():
-    # Превью записи всегда открыто, даже при /hide on (мама верифицирует парсинг).
+    # The record preview is always visible, even with /hide on (the user checks the parsing).
     conn, chat = _active(True)
     tx_dicts = [ParsedTransaction(kind="expense", amount=100.0, category_name="Еда").model_dump(mode="json")]
     text, _ = _build_preview_view(1, tx_dicts, 0.95, conn, chat)

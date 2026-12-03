@@ -79,7 +79,7 @@ def test_expense_over_wallet_blocked(conn, chat):
 
 
 def test_income_never_blocks(conn, chat):
-    # Пустой чат, баланс 0 — доход всегда проходит.
+    # Empty chat, balance 0 — income always passes.
     assert _check(conn, chat, [("income", 99999)]).ok
 
 
@@ -109,7 +109,7 @@ def test_withdrawal_over_savings_blocked(conn, chat):
 
 def test_multi_item_combined_blocks(conn, chat):
     _seed(conn, chat, "income", 100)
-    # Каждая позиция < кошелька, но сумма > → блок (весь чек целиком).
+    # Each item < wallet, but the sum > → block (the whole receipt).
     check = _check(conn, chat, [("expense", 60), ("expense", 60)])
     assert not check.ok
     assert check.violated == "wallet"
@@ -121,7 +121,7 @@ def test_multi_item_combined_within_wallet_ok(conn, chat):
 
 
 def test_edit_increase_expense_over_base_blocked(conn, chat):
-    # Кошелёк 5300, редактируемый расход был 25 → потолок 5325.
+    # Wallet 5300, the edited expense was 25 → cap 5325.
     _seed(conn, chat, "income", 5325)
     _seed(conn, chat, "expense", 25)
     check = _check(conn, chat, [("expense", 6000)], replace=("expense", 25))
@@ -142,7 +142,7 @@ def test_edit_lower_saving_into_negative_savings_blocked(conn, chat):
     _seed(conn, chat, "income", 1000)
     _seed(conn, chat, "saving", 500)
     _seed(conn, chat, "withdrawal", 400)
-    # Понизить ту saving до 50 → Σsaving 50 − Σwithdrawal 400 = −350.
+    # Lower that saving to 50 → Σsaving 50 − Σwithdrawal 400 = −350.
     check = _check(conn, chat, [("saving", 50)], replace=("saving", 500))
     assert not check.ok
     assert check.violated == "savings"
@@ -150,7 +150,7 @@ def test_edit_lower_saving_into_negative_savings_blocked(conn, chat):
 
 def test_edit_change_kind_income_to_expense_blocked(conn, chat):
     _seed(conn, chat, "income", 100)
-    # Сменить тот доход на расход: кошелёк 100 − 100(убрать доход) − 100(расход).
+    # Turn that income into an expense: wallet 100 − 100 (drop income) − 100 (expense).
     check = _check(conn, chat, [("expense", 100)], replace=("income", 100))
     assert not check.ok
     assert check.violated == "wallet"
@@ -158,13 +158,13 @@ def test_edit_change_kind_income_to_expense_blocked(conn, chat):
 
 def test_eps_boundary_not_false_blocked(conn, chat):
     _seed(conn, chat, "income", 100)
-    # Микро-перебор в пределах EPS не должен блокировать.
+    # A micro overshoot within EPS must not block.
     assert _check(conn, chat, [("expense", 100.004)]).ok
 
 
 def _seed_legacy_negative_savings(conn, chat_id):
-    # Воспроизводит «засоренный» чат: вывели больше, чем накопили (данные из
-    # эпохи до валидации). WALLET=6570, SAVINGS=-4400.
+    # Reproduces a "polluted" chat: more withdrawn than saved (data from
+    # before validation existed). WALLET=6570, SAVINGS=-4400.
     _seed(conn, chat_id, "income", 3000)
     _seed(conn, chat_id, "expense", 830)
     _seed(conn, chat_id, "saving", 1000)
@@ -173,17 +173,17 @@ def _seed_legacy_negative_savings(conn, chat_id):
 
 def test_expense_not_blocked_by_preexisting_negative_savings(conn, chat):
     _seed_legacy_negative_savings(conn, chat)  # wallet 6570, savings -4400
-    # Расход в пределах кошелька не должен спотыкаться о минусовую копилку.
+    # An expense within the wallet must not trip over a negative savings jar.
     check = _check(conn, chat, [("expense", 500)])
     assert check.ok
-    assert check.savings_after == pytest.approx(-4400.0)  # копилка не тронута
+    assert check.savings_after == pytest.approx(-4400.0)  # savings untouched
 
 
 def test_expense_over_wallet_blames_wallet_not_savings(conn, chat):
     _seed_legacy_negative_savings(conn, chat)
     check = _check(conn, chat, [("expense", 7000)])
     assert not check.ok
-    assert check.violated == "wallet"  # не "savings", хотя копилка тоже < 0
+    assert check.violated == "wallet"  # not "savings", even though savings is also < 0
 
 
 def test_withdrawal_worsening_negative_savings_blocked(conn, chat):
@@ -195,7 +195,7 @@ def test_withdrawal_worsening_negative_savings_blocked(conn, chat):
 
 def test_saving_recovering_negative_savings_allowed(conn, chat):
     _seed_legacy_negative_savings(conn, chat)
-    # Накопление улучшает копилку и в пределах кошелька → не блокируем.
+    # A saving improves the jar and fits the wallet → not blocked.
     check = _check(conn, chat, [("saving", 200)])
     assert check.ok
     assert check.savings_after == pytest.approx(-4200.0)

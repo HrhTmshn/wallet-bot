@@ -130,7 +130,7 @@ class GroqSearchFilterExtractor:
 
 
 class GroqAdviceGenerator:
-    """Свободный текст-совет (без json-mode). Один вызов на отчёт, не на сообщение."""
+    """Free-text advice (no JSON mode). One call per report, never per message."""
 
     def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
         self._client = groq.AsyncGroq(api_key=api_key)

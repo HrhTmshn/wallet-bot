@@ -217,7 +217,7 @@ async def on_confirm(
         [(data["kind"], data["amount"])],
     )
     if not check.ok:
-        # Alert-попап plain-text → спойлер невозможен: при hide прячем цифру.
+        # The alert popup is plain text → no spoiler possible: with hide on, mask the number.
         if chat_record.hide_amounts:
             msg = "Не могу записать — операция уведёт баланс в минус."
         else:
@@ -256,7 +256,7 @@ def _render_add_confirm(
     data: dict, amount: float, is_lump: bool, chat: Chat, conn: sqlite3.Connection
 ) -> tuple[str, InlineKeyboardMarkup]:
     kind = data["kind"]
-    hide = False  # превью записи всегда открыто (верификация); спойлер — после Сохранить
+    hide = False  # the record preview is always visible (verification); spoiler only after Save
     flag = " [разовая]" if (kind == "expense" and is_lump) else ""
     lines = [
         "Подтверди:",

@@ -477,8 +477,8 @@ async def on_confirm_ok(
             logger.exception("invalid transaction dict in pending: %r", raw_tx)
             continue
 
-    # Баланс мог измениться между показом превью и тапом (другой pending в том же
-    # чате). Перепроверяем перед коммитом — деньги в минус не уводим.
+    # The balance may have changed between showing the preview and the tap (another
+    # pending in the same chat). Re-check before committing — never go below zero.
     check = check_conservation(
         conn, chat_record.id, chat_record.timezone, chat_record.pay_day,
         [(t.kind, t.amount) for t in items],
@@ -785,8 +785,8 @@ async def _render_preview(
             pass
 
 
-# Превью записи всегда показывает суммы открыто — мама верифицирует, что бот
-# верно распарсил чек/голос/текст. Спойлер включается только после подтверждения.
+# The record preview always shows amounts in the clear — the user checks that the
+# bot parsed the receipt/voice/text correctly. The spoiler applies only after confirm.
 _PREVIEW_HIDE = False
 
 
@@ -866,7 +866,7 @@ def _build_confirm_keyboard(
                 InlineKeyboardButton(text=lump_label, callback_data=f"txc:lump:{pid}:{idx}")
             ])
         if t.kind == "withdrawal":
-            continue  # у возврата из накоплений единственная категория — выбор не нужен
+            continue  # a savings withdrawal has a single category — no choice needed
         cat_label = f"📂 «{_short(t)}» → {t.category_name}"
         if len(cat_label) > 60:
             cat_label = cat_label[:58] + "…"

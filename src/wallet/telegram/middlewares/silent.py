@@ -13,11 +13,11 @@ from wallet.storage import chat_repo
 
 
 class SilentSessionMiddleware(BaseRequestMiddleware):
-    """Проставляет disable_notification=chat.silent на исходящие send-методы.
+    """Set disable_notification=chat.silent on outgoing send methods.
 
-    Срабатывает только когда вызывающий не задал disable_notification явно, так
-    что проактивные сообщения (передающие disable_notification=False) звучат
-    всегда, независимо от silent.
+    Applies only when the caller didn't set disable_notification explicitly, so
+    proactive messages (which pass disable_notification=False) always make a
+    sound, regardless of silent.
     """
 
     def __init__(self, conn: sqlite3.Connection):

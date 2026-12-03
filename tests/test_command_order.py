@@ -29,7 +29,7 @@ def test_repo_roundtrip_and_clear():
     assert command_order_repo.get_order(c, chat_id) == []
     command_order_repo.save_order(c, chat_id, ["add", "balance", "help"])
     assert command_order_repo.get_order(c, chat_id) == ["add", "balance", "help"]
-    # повторное сохранение заменяет, не накапливает
+    # saving again replaces, doesn't accumulate
     command_order_repo.save_order(c, chat_id, ["help", "add"])
     assert command_order_repo.get_order(c, chat_id) == ["help", "add"]
     command_order_repo.clear(c, chat_id)
@@ -40,7 +40,7 @@ def test_repo_roundtrip_and_clear():
 
 def test_normalize_user_drops_unknown_and_fills_missing():
     out = commands.normalize(["balance", "nope", "chats", "balance", "add"], is_admin=False)
-    # 'chats' (админская) и 'nope' выкинуты для не-админа
+    # 'chats' (admin) and 'nope' are dropped for a non-admin
     assert out[:2] == ["balance", "add"]
     assert set(out) == set(commands.DEFAULT_USER_ORDER)
     assert len(out) == len(commands.DEFAULT_USER_ORDER)
@@ -48,7 +48,7 @@ def test_normalize_user_drops_unknown_and_fills_missing():
 
 def test_normalize_admin_includes_admin_commands():
     out = commands.normalize(["chats"], is_admin=True)
-    assert out[0] == "chats"  # админскую можно поставить первой
+    assert out[0] == "chats"  # an admin command can go first
     assert set(out) == set(commands.default_order(True))
     assert len(out) == len(commands.USER_COMMANDS) + len(commands.ADMIN_COMMANDS)
 

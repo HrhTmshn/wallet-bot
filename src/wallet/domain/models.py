@@ -99,10 +99,10 @@ class PendingTxEdit:
 
 @dataclass(frozen=True)
 class TransactionFilter:
-    """Набор фильтров для поиска транзакций (выход AI + хранится в search_sessions).
+    """Filter set for searching transactions (AI output, stored in search_sessions).
 
-    note_keywords объединяются между собой по ИЛИ (варианты написания/синонимы),
-    но с остальными полями (категория/сумма/дата/вид) — по И.
+    note_keywords are OR-ed among themselves (spelling variants/synonyms),
+    but AND-ed with the other fields (category/amount/date/kind).
     """
     note_keywords: list[str] = field(default_factory=list)
     amount_min: float | None = None

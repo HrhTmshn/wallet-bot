@@ -40,7 +40,7 @@ def test_wallet_label_shortened():
 
 
 def test_withdrawal_shown_in_savings_group():
-    # Фикс #3: возврат из копилки виден, разбивка сходится с «Накоплено».
+    # Fix #3: a savings withdrawal is visible and the breakdown adds up to «Накоплено».
     out = _render_budget_block(_budget(), "UAH", False)
     assert "• Копилка:" in out
     assert "Отложено:" in out
@@ -69,12 +69,12 @@ def test_show_daily_plan_flag():
 
 
 def test_show_breakdown_flag_for_month():
-    # /month скрывает «В этом цикле» (дублирует category-overview), баланс остаётся.
+    # /month hides «В этом цикле» (duplicates the category overview), the balance stays.
     full = _render_budget_block(_budget(), "UAH", False, show_breakdown=True)
     trimmed = _render_budget_block(_budget(), "UAH", False, show_breakdown=False)
     assert "В этом цикле:" in full
     assert "В этом цикле:" not in trimmed
-    assert "💰 Кошелёк:" in trimmed  # balance + план остаются
+    assert "💰 Кошелёк:" in trimmed  # balance + plan stay
 
 
 def _overview_chat():
@@ -107,10 +107,10 @@ def test_month_overview_groups_savings():
     assert "🐷 Копилка:" in out
     assert "Отложено:" in out
     assert "Возврат:" in out
-    # отдельных per-kind заголовков для копилки больше нет
+    # no separate per-kind headers for savings any more
     assert "Накопления:" not in out
     assert "Возвраты:" not in out
-    # доходы/расходы по-прежнему детализированы по категориям
+    # income/expenses are still itemized by category
     assert "💰 Доходы:" in out
     assert "Еда" in out
 

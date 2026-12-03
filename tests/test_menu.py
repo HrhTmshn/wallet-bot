@@ -28,5 +28,5 @@ def test_effective_order_uses_saved_custom():
     out = menu.effective_order(c, chat_id, is_admin=False)
     assert out[0] == "help"
     assert out[1] == "balance"
-    # нормализация дополняет недостающие до полного набора
+    # normalization fills in the missing ones up to the full set
     assert set(out) == set(commands.DEFAULT_USER_ORDER)

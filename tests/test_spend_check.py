@@ -207,7 +207,7 @@ def test_max_daily_plan_above_target_has_no_effect(conn, chat):
 
 
 def test_withdrawal_raises_target(conn, chat):
-    # Возврат из накоплений возвращает деньги в кошелёк → дневной таргет растёт.
+    # A savings withdrawal puts money back into the wallet → the daily target grows.
     _seed_income(conn, chat, 10000)
     cat = category_repo.create(conn, chat, "Возврат из накоплений", "withdrawal")
     transaction_repo.create(

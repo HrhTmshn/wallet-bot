@@ -302,7 +302,7 @@ def aggregate_by_category(
 def wallet_balance_asof(
     conn: sqlite3.Connection, chat_id: int, at_utc: datetime
 ) -> float:
-    """Вечный баланс кошелька на момент времени (все операции с occurred_at <= at_utc)."""
+    """Perpetual wallet balance at a point in time (all operations with occurred_at <= at_utc)."""
     row = conn.execute(
         """SELECT COALESCE(SUM(
                 CASE kind
@@ -325,9 +325,9 @@ def aggregate_expense_split(
     start_utc: datetime,
     end_utc: datetime,
 ) -> list[tuple[str, float, float]]:
-    """Расходы по категориям, расщеплённые на ежедневные/разовые.
+    """Expenses per category, split into daily/one-off.
 
-    Возвращает [(category_name, daily_sum, lump_sum), ...] по убыванию суммы.
+    Returns [(category_name, daily_sum, lump_sum), ...] sorted by total, descending.
     """
     rows = conn.execute(
         """SELECT c.name AS name,
@@ -354,12 +354,12 @@ def aggregate_notes_for_advice(
     start_utc: datetime,
     end_utc: datetime,
 ) -> list[tuple[str, str, bool, int, float]]:
-    """Сгруппированные заметки расходов для AI-совета.
+    """Grouped expense notes for the AI advice.
 
-    [(category, note, is_lump, count, total), ...]: заметки нормализованы по
-    LOWER(note), но возвращается «представительный» оригинал. Сортировка по
-    категории, внутри — по сумме убыв. Передаётся целиком (AI видит весь хвост,
-    включая раздробленный мусор), без обрезки до топ-N.
+    [(category, note, is_lump, count, total), ...]: notes are normalized by
+    LOWER(note), but a "representative" original is returned. Sorted by
+    category, then by total descending. Passed in full (the AI sees the whole
+    tail, including fragmented clutter), not cut to a top-N.
     """
     rows = conn.execute(
         """SELECT c.name AS category,
@@ -433,10 +433,10 @@ def top_note_category_mappings(
 def distinct_notes(
     conn: sqlite3.Connection, chat_id: int, *, limit: int = 40
 ) -> list[tuple[str, str]]:
-    """Самые частые уникальные заметки (оригинальное написание) + их категория.
+    """Most frequent distinct notes (original spelling) with their category.
 
-    Для «заземления» поискового AI: видя реальные заметки, он подбирает точные
-    написания (включая опечатки, как они записаны) и не путает заметку с категорией.
+    Grounds the search AI: seeing the real notes, it picks the exact spellings
+    (typos included, as recorded) and doesn't confuse a note with a category.
     """
     rows = conn.execute(
         """SELECT t.note AS note, c.name AS category, COUNT(*) AS cnt

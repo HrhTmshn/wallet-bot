@@ -17,7 +17,7 @@ class ChatContext(BaseModel):
     currency: str
     categories: list[CategoryHint]
     learned_mappings: list[tuple[str, str]] = []
-    notes: list[tuple[str, str]] = []  # (note, category) — для заземления поиска
+    notes: list[tuple[str, str]] = []  # (note, category) — grounding for search
 
 
 class ParsedTransaction(BaseModel):

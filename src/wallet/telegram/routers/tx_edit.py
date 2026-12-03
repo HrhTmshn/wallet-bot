@@ -57,10 +57,10 @@ _DATE_LABELS = {0: "Сегодня", -1: "-1 дн", 1: "+1 дн", -3: "-3 дн",
 
 @dataclass(frozen=True)
 class _ListScope:
-    """Курсор списка: страница + опциональная сессия поиска (sid).
+    """List cursor: page plus an optional search session (sid).
 
-    sid=None — глобальный /transactions. Кодируется в один слот callback_data:
-    "3" (глобально) или "3.<sid>" (отфильтрованный поиск).
+    sid=None is the global /transactions. Encoded into a single callback_data slot:
+    "3" (global) or "3.<sid>" (filtered search).
     """
     page: int
     sid: str | None = None
@@ -416,7 +416,7 @@ def _render_list_page(
         session = search_repo.get_session(conn, chat.id, scope.sid)
         if session is not None:
             return _render_filtered_page(conn, chat, session, scope)
-        # сессия поиска истекла (TTL) — деградируем на глобальный список
+        # search session expired (TTL) — fall back to the global list
         scope = _ListScope(scope.page, None)
 
     total = transaction_repo.count_for_chat(conn, chat.id)
@@ -761,7 +761,7 @@ async def maybe_handle_tx_edit_reply(
 def _balance_base(
     conn: sqlite3.Connection, chat: Chat, tx: Transaction
 ) -> tuple[float, float]:
-    """Кошелёк и копилка без учёта вклада самой tx (для потолка правки)."""
+    """Wallet and savings without the tx's own contribution (for the edit cap)."""
     check = check_conservation(
         conn, chat.id, chat.timezone, chat.pay_day, [], replace=(tx.kind, tx.amount)
     )
