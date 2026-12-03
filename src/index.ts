@@ -1,4 +1,8 @@
 import type { Update } from '@grammyjs/types';
+import { deadlineBudget, type Budget } from './ai/errors.ts';
+import { geminiHttpGenerate } from './ai/gemini.ts';
+import { groqHttpChat, groqHttpTranscribe } from './ai/groq.ts';
+import { type Ai, DownAlerts, makeAi } from './ai/index.ts';
 import type { Env } from './env.ts';
 import * as chats from './storage/chats.ts';
 import { Api, HttpTransport } from './telegram/api.ts';
@@ -38,7 +42,47 @@ export function makeApi(env: Env): Api {
   });
 }
 
-async function onWebhook(req: Request, env: Env): Promise<Response> {
+// Work on an update may go on this long after Telegram got its "ok" (the Worker gets ~30 s).
+const UPDATE_BUDGET_MS = 25_000;
+
+export function makeAiFor(env: Env, api: Api, budget: Budget): Ai {
+  const adminId = Number(env.TELEGRAM_ADMIN_ID);
+  const alerts = new DownAlerts(env.DB, env.TZ, Date.now, (text) => api.sendMessage(adminId, text));
+  return makeAi(
+    {
+      groqChat: groqHttpChat(env.GROQ_API_KEY, budget),
+      groqTranscribe: groqHttpTranscribe(env.GROQ_API_KEY, budget),
+      geminiGenerate: geminiHttpGenerate(env.GOOGLE_AI_STUDIO_API_KEY, budget),
+    },
+    budget,
+    alerts,
+  );
+}
+
+export const newSid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 10);
+
+async function processUpdate(env: Env, update: Update, started: number): Promise<void> {
+  const api = makeApi(env);
+  try {
+    await handleUpdate(
+      {
+        db: env.DB,
+        api,
+        adminId: Number(env.TELEGRAM_ADMIN_ID),
+        now: started,
+        ai: makeAiFor(env, api, deadlineBudget(started + UPDATE_BUDGET_MS)),
+        newSid,
+      },
+      update,
+    );
+  } catch (e) {
+    // Like the old polling loop: log it and move on.
+    console.error(`update ${update.update_id} failed:`, e);
+  }
+}
+
+async function onWebhook(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const started = Date.now();
   const secret = req.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
   if (!safeEqual(secret, env.TG_WEBHOOK_SECRET) || (env.CHECK_TELEGRAM_IP !== 'off' && !fromTelegram(req.headers.get('CF-Connecting-IP')))) {
     return new Response('forbidden', { status: 403 });
@@ -49,28 +93,16 @@ async function onWebhook(req: Request, env: Env): Promise<Response> {
   } catch {
     return new Response('bad request', { status: 400 });
   }
-  try {
-    await handleUpdate(
-      {
-        db: env.DB,
-        api: makeApi(env),
-        adminId: Number(env.TELEGRAM_ADMIN_ID),
-        now: Date.now(),
-        onFreeText: async () => {},
-      },
-      update,
-    );
-  } catch (e) {
-    // Like the old polling loop: log it and move on, so Telegram doesn't resend the update.
-    console.error(`update ${update.update_id} failed:`, e);
-  }
+  // Answer Telegram at once and handle the update in the background, so slow AI
+  // calls don't make Telegram resend it.
+  ctx.waitUntil(processUpdate(env, update, started));
   return new Response('ok');
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    if (req.method === 'POST' && url.pathname === '/tg/webhook') return onWebhook(req, env);
+    if (req.method === 'POST' && url.pathname === '/tg/webhook') return onWebhook(req, env, ctx);
     return new Response('not found', { status: 404 });
   },
   async scheduled(_controller: ScheduledController, _env: Env, _ctx: ExecutionContext): Promise<void> {},

@@ -1,5 +1,6 @@
 // One Telegram update: access check, then the routers in the original order.
 import type { Chat as TgChat, Update, User } from '@grammyjs/types';
+import type { Ai } from '../ai/index.ts';
 import type { Chat } from '../domain/models.ts';
 import * as categories from '../storage/categories.ts';
 import * as chats from '../storage/chats.ts';
@@ -16,7 +17,7 @@ import { commonRouter } from './handlers/common.ts';
 import { findRouter } from './handlers/find.ts';
 import { reportsRouter } from './handlers/reports.ts';
 import { settingsRouter } from './handlers/settings.ts';
-import { type FreeTextHandler, textRouter } from './handlers/text.ts';
+import { textRouter } from './handlers/text.ts';
 import { txEditRouter } from './handlers/txEdit.ts';
 import type { Router } from './router.ts';
 
@@ -25,24 +26,23 @@ export interface Deps {
   api: Api;
   adminId: number;
   now: number;
-  onFreeText: FreeTextHandler;
+  ai: Ai;
+  newSid: () => string;
 }
 
-function routers(deps: Deps): Router[] {
-  return [
-    adminRouter,
-    authRouter,
-    addRouter,
-    txEditRouter,
-    reportsRouter,
-    findRouter,
-    categoriesRouter,
-    settingsRouter,
-    commandOrderRouter,
-    textRouter(deps.onFreeText),
-    commonRouter,
-  ];
-}
+const ROUTERS: Router[] = [
+  adminRouter,
+  authRouter,
+  addRouter,
+  txEditRouter,
+  reportsRouter,
+  findRouter,
+  categoriesRouter,
+  settingsRouter,
+  commandOrderRouter,
+  textRouter,
+  commonRouter,
+];
 
 function eventChatAndUser(update: Update): [TgChat | null, User | null] {
   if (update.message) return [update.message.chat, update.message.from ?? null];
@@ -139,11 +139,10 @@ export async function handleUpdate(deps: Deps, update: Update): Promise<void> {
   if (!chat) return;
 
   const fsm = new Fsm(deps.db, tgChat.id, user?.id ?? tgChat.id, deps.now);
-  const ctx: Ctx = { db: deps.db, api: deps.api, now: deps.now, adminId: deps.adminId, update, chat, fsm };
-  const all = routers(deps);
+  const ctx: Ctx = { db: deps.db, api: deps.api, now: deps.now, adminId: deps.adminId, update, chat, fsm, ai: deps.ai, newSid: deps.newSid };
   if (update.message) {
-    for (const r of all) for (const route of r.messages) if (await route(ctx, update.message)) return;
+    for (const r of ROUTERS) for (const route of r.messages) if (await route(ctx, update.message)) return;
   } else if (update.callback_query) {
-    for (const r of all) for (const route of r.callbacks) if (await route(ctx, update.callback_query)) return;
+    for (const r of ROUTERS) for (const route of r.callbacks) if (await route(ctx, update.callback_query)) return;
   }
 }

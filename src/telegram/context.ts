@@ -1,6 +1,7 @@
 import type { CallbackQuery, InlineKeyboardMarkup, Message, Update } from '@grammyjs/types';
 import { splitFirst } from '../core/text.ts';
 import type { Chat } from '../domain/models.ts';
+import type { Ai } from '../ai/index.ts';
 import type { Api, SendOptions } from './api.ts';
 import type { Fsm } from './fsm.ts';
 
@@ -12,6 +13,9 @@ export interface Ctx {
   update: Update;
   chat: Chat;
   fsm: Fsm;
+  ai: Ai;
+  // id for a saved search (random in the bot, fixed in tests)
+  newSid: () => string;
 }
 
 export type Keyboard = InlineKeyboardMarkup['inline_keyboard'];

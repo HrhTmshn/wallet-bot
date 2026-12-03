@@ -124,7 +124,7 @@ async function gone(ctx: Ctx, cb: CallbackQuery, scope: ListScope): Promise<void
   await answerCallback(ctx, cb);
 }
 
-async function renderCard(ctx: Ctx, tx: Transaction, scope: ListScope): Promise<[string, InlineKeyboardMarkup]> {
+export async function renderCard(ctx: Ctx, tx: Transaction, scope: ListScope): Promise<[string, InlineKeyboardMarkup]> {
   return [await renderCardText(ctx.db, ctx.chat, tx), cardKb(tx, scope)];
 }
 
@@ -136,7 +136,7 @@ async function refreshCard(ctx: Ctx, cb: CallbackQuery, txId: number, scope: Lis
 }
 
 async function listPage(ctx: Ctx, scope: ListScope): Promise<[string, InlineKeyboardMarkup]> {
-  const page = await renderListPage(ctx.db, ctx.chat, scope.page);
+  const page = await renderListPage(ctx.db, ctx.chat, scope.page, scope.sid);
   return [page.text, kb(page.keyboard)];
 }
 

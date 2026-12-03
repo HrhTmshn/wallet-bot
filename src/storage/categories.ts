@@ -122,3 +122,17 @@ export async function seedForChat(db: D1Database, chatId: number, now: number): 
   const results = await db.batch(DEFAULT_CATEGORIES.map(([name, kind]) => insert.bind(chatId, name, kind, toIso(now))));
   return results.reduce((n, r) => n + r.meta.changes, 0);
 }
+
+// Active categories with at least one transaction (for the search AI).
+export async function listNonempty(db: D1Database, chatId: number): Promise<Category[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.* FROM categories c
+       WHERE c.chat_id = ? AND c.is_archived = 0
+         AND EXISTS (SELECT 1 FROM transactions t WHERE t.category_id = c.id)
+       ORDER BY c.name`,
+    )
+    .bind(chatId)
+    .all<CategoryRow>();
+  return results.map(rowToCategory);
+}

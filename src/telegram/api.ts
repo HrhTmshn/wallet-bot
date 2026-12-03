@@ -14,6 +14,7 @@ export type Params = Record<string, unknown>;
 
 export interface Transport {
   call(method: string, params: Params): Promise<unknown>;
+  download(filePath: string): Promise<Uint8Array>;
 }
 
 export class HttpTransport implements Transport {
@@ -28,6 +29,12 @@ export class HttpTransport implements Transport {
     const body = (await res.json()) as { ok: boolean; result?: unknown; error_code?: number; description?: string };
     if (!body.ok) throw new TelegramError(method, body.error_code ?? res.status, body.description ?? 'unknown error');
     return body.result;
+  }
+
+  async download(filePath: string): Promise<Uint8Array> {
+    const res = await fetch(`https://api.telegram.org/file/bot${this.token}/${filePath}`);
+    if (!res.ok) throw new TelegramError('download', res.status, res.statusText);
+    return new Uint8Array(await res.arrayBuffer());
   }
 }
 
@@ -81,6 +88,13 @@ export class Api {
     if (opts.parse_mode) params.parse_mode = opts.parse_mode;
     if (opts.reply_markup) params.reply_markup = opts.reply_markup;
     return this.call('editMessageText', params);
+  }
+
+  // Bot.download(): getFile, then the file itself.
+  async download(fileId: string): Promise<Uint8Array> {
+    const file = await this.call<{ file_path?: string }>('getFile', { file_id: fileId });
+    if (!file.file_path) throw new TelegramError('getFile', 400, 'no file_path');
+    return this.transport.download(file.file_path);
   }
 
   answerCallbackQuery(id: string, text?: string, showAlert?: boolean): Promise<true> {

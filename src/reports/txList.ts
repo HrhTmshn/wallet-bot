@@ -2,9 +2,11 @@
 import { ddmm, ddmmyyyy, toLocal } from '../core/clock.ts';
 import { esc, hideMoney } from '../core/format.ts';
 import { fixed2, pyLen, pySlice } from '../core/num.ts';
+import { usToMs } from '../core/pytime.ts';
 import { parseIntPy } from '../core/text.ts';
 import type { Chat, Transaction, TxKind, TxSource } from '../domain/models.ts';
 import * as categoryRepo from '../storage/categories.ts';
+import * as searches from '../storage/searches.ts';
 import * as txRepo from '../storage/transactions.ts';
 
 export const PAGE_SIZE = 10;
@@ -52,7 +54,12 @@ export function fmtScope(scope: ListScope): string {
 
 const CLOSE: Button = { text: 'Закрыть', callback_data: 'txed:close' };
 
-export async function renderListPage(db: D1Database, chat: Chat, page: number): Promise<{ text: string; keyboard: Keyboard }> {
+export async function renderListPage(db: D1Database, chat: Chat, page: number, sid: string | null = null): Promise<{ text: string; keyboard: Keyboard }> {
+  if (sid) {
+    const session = await searches.getSession(db, chat.id, sid);
+    if (session) return renderFilteredPage(db, chat, session, page);
+    // the search session expired: fall back to the global list
+  }
   const total = await txRepo.countForChat(db, chat.id);
   if (total === 0) return { text: 'Транзакций пока нет.', keyboard: [[CLOSE]] };
 
@@ -64,20 +71,58 @@ export async function renderListPage(db: D1Database, chat: Chat, page: number): 
   }
 
   const txs = await txRepo.listRecent(db, chat.id, PAGE_SIZE, offset);
-  const cats = await categoryRepo.namesById(db, txs.map((t) => t.categoryId));
-  const keyboard: Keyboard = txs.map((t) => [
-    { text: renderRow(t, cats.get(t.categoryId) ?? null, chat), callback_data: `txed:open:${t.id}:${fmtScope({ page, sid: null })}` },
-  ]);
-
-  const nav: Button[] = [];
-  if (page > 0) nav.push({ text: 'Новее →', callback_data: `txed:list:${fmtScope({ page: page - 1, sid: null })}` });
-  nav.push(CLOSE);
-  if (offset + PAGE_SIZE < total) {
-    nav.push({ text: '← Старее', callback_data: `txed:list:${fmtScope({ page: page + 1, sid: null })}` });
-  }
-  keyboard.push(nav);
-
+  const keyboard = await rows(db, chat, txs, { page, sid: null });
+  keyboard.push(nav(page, offset, total, null));
   return { text: `Транзакции ${offset + 1}–${offset + txs.length} из ${total}`, keyboard };
+}
+
+async function rows(db: D1Database, chat: Chat, txs: Transaction[], scope: ListScope): Promise<Keyboard> {
+  const cats = await categoryRepo.namesById(db, txs.map((t) => t.categoryId));
+  return txs.map((t) => [
+    { text: renderRow(t, cats.get(t.categoryId) ?? null, chat), callback_data: `txed:open:${t.id}:${fmtScope(scope)}` },
+  ]);
+}
+
+function nav(page: number, offset: number, total: number, sid: string | null): Button[] {
+  const out: Button[] = [];
+  if (page > 0) out.push({ text: 'Новее →', callback_data: `txed:list:${fmtScope({ page: page - 1, sid })}` });
+  out.push(CLOSE);
+  if (offset + PAGE_SIZE < total) out.push({ text: '← Старее', callback_data: `txed:list:${fmtScope({ page: page + 1, sid })}` });
+  return out;
+}
+
+export function toTxFilter(f: searches.SearchFilter): txRepo.TxFilter {
+  return {
+    noteKeywords: f.noteKeywords,
+    amountMin: f.amountMin,
+    amountMax: f.amountMax,
+    dateStart: f.dateStart === null ? null : usToMs(f.dateStart),
+    dateEnd: f.dateEnd === null ? null : usToMs(f.dateEnd),
+    categoryName: f.categoryName,
+    kind: f.kind,
+  };
+}
+
+async function renderFilteredPage(
+  db: D1Database,
+  chat: Chat,
+  session: searches.SearchSession,
+  page: number,
+): Promise<{ text: string; keyboard: Keyboard }> {
+  const filter = toTxFilter(session.filter);
+  const total = await txRepo.countByFilters(db, chat.id, filter);
+  if (total === 0) return { text: `${session.header}\n\nНичего не найдено.`, keyboard: [[CLOSE]] };
+
+  page = Math.max(0, page);
+  let offset = page * PAGE_SIZE;
+  if (offset >= total) {
+    page = Math.max(0, Math.floor((total - 1) / PAGE_SIZE));
+    offset = page * PAGE_SIZE;
+  }
+  const txs = await txRepo.listByFilters(db, chat.id, filter, PAGE_SIZE, offset);
+  const keyboard = await rows(db, chat, txs, { page, sid: session.sid });
+  keyboard.push(nav(page, offset, total, session.sid));
+  return { text: `${session.header}\n\nНайдено ${offset + 1}–${offset + txs.length} из ${total}`, keyboard };
 }
 
 export function renderRow(t: Transaction, catName: string | null, chat: Chat): string {

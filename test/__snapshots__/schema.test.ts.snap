@@ -2,6 +2,7 @@
 
 exports[`creates every table 1`] = `
 [
+  "ai_down_alerts",
   "categories",
   "chats",
   "command_order",

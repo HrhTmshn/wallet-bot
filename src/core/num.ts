@@ -29,6 +29,38 @@ export function pySum(values: Iterable<number>): number {
   return comp !== 0 && Number.isFinite(comp) ? total + comp : total;
 }
 
+// "1.5e+16" style exponent from JS "1.5e16".
+function pyExp(s: string, minDigits: number): string {
+  const [mant, exp] = s.split('e') as [string, string];
+  const sign = exp.startsWith('-') ? '-' : '+';
+  return `${mant}e${sign}${exp.replace(/^[+-]/, '').padStart(minDigits, '0')}`;
+}
+
+// Python repr() of a finite float: shortest round-trip digits, ".0" on whole
+// numbers, scientific notation below 1e-4 and from 1e16.
+export function pyRepr(x: number): string {
+  const a = Math.abs(x);
+  if (a !== 0 && (a < 1e-4 || a >= 1e16)) return pyExp(x.toExponential(), 2);
+  const s = String(x);
+  return Number.isInteger(x) ? `${Object.is(x, -0) ? '-0' : s}.0` : s;
+}
+
+// Python f"{x:g}": 6 significant digits, trailing zeros dropped.
+export function fmtG(x: number): string {
+  if (Number.isNaN(x)) return 'nan';
+  if (!Number.isFinite(x)) return x > 0 ? 'inf' : '-inf';
+  if (x === 0) return Object.is(x, -0) ? '-0' : '0';
+  const e = x.toExponential(5);
+  const exp = Number(e.split('e')[1]);
+  if (exp < -4 || exp >= 6) {
+    const [mant, rest] = e.split('e') as [string, string];
+    const m = mant.includes('.') ? mant.replace(/0+$/, '').replace(/\.$/, '') : mant;
+    return pyExp(`${m}e${rest}`, 2);
+  }
+  const s = x.toFixed(Math.max(0, 5 - exp));
+  return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
+}
+
 export function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }

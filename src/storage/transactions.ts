@@ -208,3 +208,118 @@ export function updateKind(db: D1Database, id: number, chatId: number, kind: TxK
     ? change(db, 'UPDATE transactions SET kind = ?, is_lump_sum = 0 WHERE id = ? AND chat_id = ?', kind, id, chatId)
     : change(db, 'UPDATE transactions SET kind = ? WHERE id = ? AND chat_id = ?', kind, id, chatId);
 }
+
+// Search filters (from /find). note_keywords are OR-ed, everything else AND-ed.
+export interface TxFilter {
+  noteKeywords: string[];
+  amountMin: number | null;
+  amountMax: number | null;
+  dateStart: number | null; // epoch ms
+  dateEnd: number | null;
+  categoryName: string | null;
+  kind: TxKind | null;
+}
+
+// SQLite LIKE without ESCAPE: % any run, _ one character, ASCII case folded.
+function likeRegex(pattern: string): RegExp {
+  let re = '';
+  for (const ch of pattern) {
+    if (ch === '%') re += '[^]*';
+    else if (ch === '_') re += '[^]';
+    else if (/[A-Za-z]/.test(ch)) re += `[${ch.toLowerCase()}${ch.toUpperCase()}]`;
+    else re += `\\u{${ch.codePointAt(0)!.toString(16)}}`;
+  }
+  return new RegExp(`^${re}$`, 'u');
+}
+
+// The old bot matched notes with a Unicode lower() registered in SQLite; D1 has no
+// custom functions, so the note part of the filter runs here.
+async function filteredIds(db: D1Database, chatId: number, f: TxFilter): Promise<number[]> {
+  let sql = 'SELECT id, note FROM transactions WHERE chat_id = ?';
+  const params: (string | number)[] = [chatId];
+  if (f.noteKeywords.length) sql += ' AND note IS NOT NULL';
+  if (f.amountMin !== null) {
+    sql += ' AND amount >= ?';
+    params.push(f.amountMin);
+  }
+  if (f.amountMax !== null) {
+    sql += ' AND amount <= ?';
+    params.push(f.amountMax);
+  }
+  if (f.dateStart !== null) {
+    sql += ' AND occurred_at >= ?';
+    params.push(toIso(f.dateStart));
+  }
+  if (f.dateEnd !== null) {
+    sql += ' AND occurred_at < ?';
+    params.push(toIso(f.dateEnd));
+  }
+  if (f.categoryName) {
+    sql += ' AND category_id IN (SELECT id FROM categories WHERE chat_id = ? AND name = ?)';
+    params.push(chatId, f.categoryName);
+  }
+  if (f.kind) {
+    sql += ' AND kind = ?';
+    params.push(f.kind);
+  }
+  sql += ' ORDER BY occurred_at DESC, id DESC';
+  const { results } = await db.prepare(sql).bind(...params).all<{ id: number; note: string | null }>();
+  if (!f.noteKeywords.length) return results.map((r) => r.id);
+  const patterns = f.noteKeywords.map((kw) => likeRegex(`%${kw}%`.toLowerCase()));
+  return results.filter((r) => patterns.some((p) => p.test(r.note!.toLowerCase()))).map((r) => r.id);
+}
+
+export async function countByFilters(db: D1Database, chatId: number, f: TxFilter): Promise<number> {
+  return (await filteredIds(db, chatId, f)).length;
+}
+
+export async function listByFilters(db: D1Database, chatId: number, f: TxFilter, limit: number, offset = 0): Promise<Transaction[]> {
+  const ids = (await filteredIds(db, chatId, f)).slice(offset, offset + limit);
+  if (!ids.length) return [];
+  const { results } = await db
+    .prepare(`SELECT * FROM transactions WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .bind(...ids)
+    .all<TxRow>();
+  const byId = new Map(results.map((r) => [r.id, rowToTx(r)]));
+  return ids.map((id) => byId.get(id)!);
+}
+
+// "note → category" pairs the chat used most, for the AI prompt.
+export async function topNoteCategoryMappings(db: D1Database, chatId: number, limit = 30): Promise<[string, string][]> {
+  const { results } = await db
+    .prepare(
+      `SELECT LOWER(t.note) AS note_key, c.name AS category, COUNT(*) AS cnt
+       FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       WHERE t.chat_id = ?
+         AND t.note IS NOT NULL
+         AND TRIM(t.note) != ''
+       GROUP BY LOWER(t.note), c.name
+       ORDER BY cnt DESC`,
+    )
+    .bind(chatId)
+    .all<{ note_key: string; category: string; cnt: number }>();
+  const best = new Map<string, [string, number]>();
+  for (const r of results) if (!best.has(r.note_key)) best.set(r.note_key, [r.category, r.cnt]);
+  return [...best.entries()]
+    .sort((a, b) => b[1][1] - a[1][1])
+    .slice(0, limit)
+    .map(([note, [cat]]) => [note, cat]);
+}
+
+// Most frequent notes (as written) with their category, for the search AI.
+export async function distinctNotes(db: D1Database, chatId: number, limit = 40): Promise<[string, string][]> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.note AS note, c.name AS category, COUNT(*) AS cnt
+       FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       WHERE t.chat_id = ? AND t.note IS NOT NULL AND TRIM(t.note) != ''
+       GROUP BY t.note, c.name
+       ORDER BY cnt DESC, t.note
+       LIMIT ?`,
+    )
+    .bind(chatId, limit)
+    .all<{ note: string; category: string }>();
+  return results.map((r) => [r.note, r.category]);
+}
