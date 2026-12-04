@@ -1,5 +1,27 @@
 # Changelog
 
+## [v_1.0.0] - 2026-12-04
+### Changed
+- The bot moved from a home Windows PC to Cloudflare Workers (free plan) and was rewritten in TypeScript. For users nothing changes: same commands, texts, buttons, AI, charts, auto-reports and data.
+- Telegram updates now arrive by webhook (`POST /tg/webhook`) instead of long polling. The endpoint answers 403 unless the request carries the secret header and comes from Telegram's IP ranges. The update is handled after the 200 answer, with a 25 s budget for AI calls and retries.
+- Database: SQLite file → Cloudflare D1, same schema (migrations `0001`–`0015` carried over). New tables: `fsm_state` (dialog state, was in process memory), `ai_down_alerts` (once-a-day admin alert, survived only until restart), `chart_guard` (see below).
+- Auto-reports: the 60 s loop became a Cron Trigger running every minute, with the same schedule rules. At most one report is sent per run (free-plan limit of 50 database queries per run).
+- Charts: Pillow → SVG rendered to PNG with `resvg` (Noto Sans fonts). If drawing fails, the report falls back to the text breakdown; if the Worker was stopped while drawing, all reports use text for the next 24 hours.
+- AI: the GROQ and google-genai SDKs replaced with plain `fetch` calls (same models, prompts, fallback and 3 / 5 / 7 s retries).
+- Confirming a receipt writes all items in one batch (was three queries per item).
+- Logs: the log file became Workers Logs; the same lines are written (`ai-tx created …`, `tx edited …`, `tx deleted …`).
+- CI: `ruff` + `pytest` on Windows → `tsc` + `vitest` on Ubuntu. 528 tests; they run against a local D1 with all migrations.
+- Local development: `npm run dev` (wrangler) + `npm run dev:poller`, which pulls updates for a test bot and forwards them to the local webhook. Settings in `.dev.vars` (see `.dev.vars.example`).
+
+### Removed
+- The Python bot: tray icon, PyInstaller build, DPAPI-encrypted `.env`, `pyproject.toml`, `requirements.txt`. The last Python version is tag `v_0.34.0`.
+
+### How it was checked
+Byte-for-byte comparison with the Python bot: every report text on a copy of the real database at many points in time (DST and month edges included), recorded conversations with the real aiogram bot (every Bot API call and the database after each step), chart data and AI prompts. Then a smoke test on a test bot and a switch-over with the production data imported unchanged.
+
+### Why this release
+The PC the bot ran on is no longer available. Cloudflare's free plan runs the bot 24/7 with no machine to keep on.
+
 ## [v_0.34.0] - 2026-12-03
 ### Added
 - Admin alert when an AI service fails for good (model removed, key rejected, no access — HTTP 401/403/404, plus Gemini's 400 "API key not valid"). At most once a day per service, sent only to the admin's DM; user chats see nothing new. Transient failures (429, 5xx, network drops) never trigger it. New error type `AIProviderDown` (a subclass of `AIProviderError`, so the fallback to the backup service works as before), the `Watched` proxy + `DownAlerts` in `ai/health.py`, wired in `__main__.py` for every AI service (GROQ text/voice, Gemini text/receipts).

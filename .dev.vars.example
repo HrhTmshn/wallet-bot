@@ -1,4 +1,7 @@
-# Telegram bot token (from @BotFather)
+# Local run only (npm run dev + npm run dev:poller). Copy to .dev.vars.
+# In production the same names are Worker secrets: npx wrangler secret put <NAME>
+
+# Telegram bot token (from @BotFather). Use a separate test bot locally.
 TELEGRAM_BOT_TOKEN=
 
 # Telegram user ID of the bot admin
@@ -13,6 +16,8 @@ GROQ_API_KEY=
 # Used for: text intent fallback and receipt photo/PDF parsing (Gemini 2.5 Flash)
 GOOGLE_AI_STUDIO_API_KEY=
 
-# Optional. Defaults: Europe/Kyiv / UAH
-# TZ=Europe/Kyiv
-# CURRENCY=UAH
+# Any long random string. Telegram sends it back in X-Telegram-Bot-Api-Secret-Token.
+TG_WEBHOOK_SECRET=
+
+# Updates come from the local poller, not from Telegram's servers
+CHECK_TELEGRAM_IP=off
