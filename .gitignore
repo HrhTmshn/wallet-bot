@@ -1,25 +1,4 @@
-# Virtual environment
-venv/
-.venv/
-
-# Python cache
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Editable install metadata
-*.egg-info/
-
-# PyInstaller build artifacts
-build/
-dist/
-*.manifest
-
-# Runtime data (created on the fly, not for the repo)
+# Local data (never for the repo)
 data/
 logs/
 *.db
@@ -30,7 +9,7 @@ logs/
 # Secrets
 .env
 .env.local
-.env.dpapi
+.dev.vars
 
 # IDE
 .vscode/
@@ -45,4 +24,3 @@ Thumbs.db
 # Node / Cloudflare
 node_modules/
 .wrangler/
-.dev.vars

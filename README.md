@@ -1,25 +1,25 @@
 # Wallet Telegram Bot
 
-A Python bot for tracking personal and family budgets through Telegram. Understands free-form text ("got salary 22000 grn", "bought bread for 40 grn"), voice messages, and receipt photos/PDFs. Runs locally on Windows as a system-tray application.
+A Telegram bot for tracking personal and family budgets. Understands free-form text ("got salary 22000 grn", "bought bread for 40 grn"), voice messages, and receipt photos/PDFs. Runs on Cloudflare Workers (free plan) with a D1 database.
 
 ## Important Notes
 
 > ⚠️ Disclaimer: This project is for personal home use.
 > - Designed for a single household — the admin manually whitelists every chat from a Telegram DM. There is no public sign-up flow.
 > - Each Telegram chat (private OR group) is an independent budget. A group containing the bot is a shared budget for that group; private chats are personal. There is no cross-chat sharing or "user wallet" hierarchy — if you and your family want a shared budget, you add the bot to a group together.
-> - All AI processing (Whisper STT, gpt-oss text intent, Gemini receipt parsing) goes through external APIs (GROQ + Google AI Studio). Voice clips, message text, and receipt images leave the local machine. Acceptable for personal/family use, not intended for sensitive third-party data.
+> - All AI processing (Whisper STT, gpt-oss text intent, Gemini receipt parsing) goes through external APIs (GROQ + Google AI Studio). Voice clips, message text, and receipt images are sent to them. Acceptable for personal/family use, not intended for sensitive third-party data.
 > - The bot must have **privacy mode disabled** in `@BotFather` (`/setprivacy` → Disable). Otherwise in groups it only sees messages starting with a command, and free-text transactions like "bought milk 76 grn" are invisible to it.
 
 #### Stack:
 
-- [Python 3.13](https://www.python.org/downloads/)
-- [aiogram 3.x](https://pypi.org/project/aiogram/) — Telegram framework (async)
-- [SQLite](https://www.sqlite.org/) via stdlib `sqlite3` — single-file local database
+- [TypeScript](https://www.typescriptlang.org/) on [Cloudflare Workers](https://developers.cloudflare.com/workers/) — webhook for Telegram updates, Cron Trigger for scheduled reports
+- [Cloudflare D1](https://developers.cloudflare.com/d1/) — SQLite database, schema in `migrations/`
+- Telegram Bot API through a small own client (`src/telegram/`), types from [`@grammyjs/types`](https://www.npmjs.com/package/@grammyjs/types)
 - [GROQ](https://groq.com/) — Whisper Large v3 for voice transcription, gpt-oss-120b for text intent extraction
-- [Google AI Studio (Gemini)](https://aistudio.google.com/) — `google-genai` SDK; Gemini 2.5 Flash as text-intent fallback and for receipt photo/PDF parsing
-- [pystray](https://pypi.org/project/pystray/) + [Pillow](https://pypi.org/project/pillow/) — system tray icon and locally rendered charts
-- [PyInstaller](https://www.pyinstaller.org/) — executable packaging
-- [pytest](https://pytest.org/) + [ruff](https://docs.astral.sh/ruff/) — tests and lint, run by GitHub Actions on every push
+- [Google AI Studio (Gemini)](https://aistudio.google.com/) — Gemini 2.5 Flash as text-intent fallback and for receipt photo/PDF parsing
+- [resvg-wasm](https://github.com/yisibl/resvg-js) + [Noto Sans](https://fonts.google.com/noto) — charts drawn as SVG and rendered to PNG inside the Worker
+- [Wrangler](https://developers.cloudflare.com/workers/wrangler/) — local run and deploy
+- [Vitest](https://vitest.dev/) with the Cloudflare Workers pool — tests against a real local D1, run by GitHub Actions on every push
 
 ## Commands
 
@@ -55,80 +55,92 @@ In the admin's private chat:
 
 ## Architecture
 
-- **Tray-only UI**: when launched the bot puts an icon into the system tray (no console window in the built `.exe`). Right-click the icon → `Exit` to gracefully stop polling and quit. The menu also exposes `Open logs` and `Open data folder` for quick access to runtime files.
+- **Webhook**: Telegram sends every update to `POST /tg/webhook`. The Worker answers 403 unless the request has the right `X-Telegram-Bot-Api-Secret-Token` header and comes from Telegram's IP ranges. A valid update gets 200 at once and is handled in the background (`waitUntil`), with a 25 s time budget for AI calls.
 - **Chat as tenant**: the primary key for every budget is `telegram_chat_id`. Private chat = one budget, group chat = a separate independent budget. The bot never tries to roll up data across chats. Authorization is per-chat, not per-user.
-- **AI behind interface**: text intent extraction, voice transcription, and receipt parsing live behind `Protocol`-based interfaces in `wallet/ai/`. Switching providers (GROQ ↔ Gemini ↔ whatever comes next) is a config change, not a refactor.
+- **Dialog state in the database**: multi-step dialogs (`/add`, editing a transaction, settings input) keep their state in the D1 table `fsm_state`, because a Worker keeps nothing in memory between requests.
 - **AI failures**: GROQ is the primary text provider with Gemini as fallback. Transient errors (overload, rate limit, network) are retried with 3 / 5 / 7 second pauses before the user is asked to try again. If a service fails for good (model removed, key rejected), the admin gets a DM about it at most once a day.
 - **Perpetual wallet**: the wallet balance is the sum of everything ever recorded (income − expenses − savings + savings withdrawals), so whatever is left at the end of a cycle carries over by itself. Savings are tracked as a separate jar and never count as spendable money.
-- **Confirm before commit**: anything the bot extracts from voice or free text is shown back as a preview with inline buttons. Nothing is written to the database until the user confirms — the AI is treated as suggesting, not deciding.
+- **Confirm before commit**: anything the bot extracts from voice, free text or a receipt is shown back as a preview with inline buttons. Nothing is written to the database until the user confirms — the AI is treated as suggesting, not deciding.
 - **Budget cycle vs calendar month**: each chat can set a `pay_day` (e.g. `15` if salary lands by the 15th). All budget math then runs over the salary-to-salary cycle, not the calendar month. `pay_day = NULL` falls back to the calendar month.
 - **One-off (lump-sum) expenses**: irregular large purchases — clothing, gadgets, repair, travel, instruments — get flagged `is_lump_sum=true` by the AI (and toggled by the user with an inline `🔁` button). Lump expenses don't trip the daily-spend warning; instead their amount is amortized across the remaining days of the cycle (target/day shrinks accordingly).
 - **Daily warning**: the AI/manual preview shows `⚠ Превышение` if the new expense pushes today's non-lump total over `target/day`. `/balance` and `/day` also include a permanent "📍 Сегодня" block showing today's position against the daily plan.
-- **Rotating logs**: stdlib `logging.RotatingFileHandler` writes to `logs/wallet.log` (≤ 5 MB, up to 3 backups → capped at ~20 MB on disk). Each launch is marked with `--- session started ... ---`. When running from source, logs are also mirrored to stdout.
+- **Scheduled reports**: a Cron Trigger runs every minute and sends the reports that are due, each chat in its own timezone. At most one report per run, to stay within the free plan's limit of 50 database queries per run.
+- **Charts with a fallback**: if a chart can't be drawn, the report is sent as a text breakdown instead. If the Worker was stopped in the middle of drawing (CPU limit), reports use text for the next 24 hours.
+- **Logs**: Workers Logs (`npx wrangler tail` for a live view). Key events are logged as one line each: `ai-tx created …`, `tx edited …`, `tx deleted …`.
 
 ## Local Developing
 
-All commands run from the project root (`wallet-bot/`).
+All commands run from the project root. Locally the bot uses a separate test bot (from `@BotFather`) and a local D1 database; nothing touches production.
 
-1. Create and activate a virtual environment:
+1. Install dependencies (Node.js 24):
    ```bash
-   python -m venv venv
-   .\venv\Scripts\activate
+   npm install
    ```
 
-2. Install dependencies (runtime + dev tools) and register the `wallet` package as editable:
-   ```bash
-   pip install --upgrade pip
-   pip install -e .[dev]
-   ```
-
-3. Copy `.env.example` to `.env` and fill in the four required values:
-   - `TELEGRAM_BOT_TOKEN` — from [@BotFather](https://t.me/BotFather)
+2. Copy `.dev.vars.example` to `.dev.vars` and fill in the values:
+   - `TELEGRAM_BOT_TOKEN` — token of your **test** bot, from [@BotFather](https://t.me/BotFather)
    - `TELEGRAM_ADMIN_ID` — your numeric Telegram user id ([@userinfobot](https://t.me/userinfobot) returns it)
    - `GROQ_API_KEY` — https://console.groq.com/keys
    - `GOOGLE_AI_STUDIO_API_KEY` — https://aistudio.google.com/app/apikey
+   - `TG_WEBHOOK_SECRET` — any long random string
 
-4. Run from source:
+3. Create the local database:
    ```bash
-   python -m wallet
+   npx wrangler d1 migrations apply wallet --local
    ```
 
-   A tray icon appears (green with `₴`). Logs are written to `logs/wallet.log` next to the project root and also mirrored to stdout. Add `--debug` to also write a detailed trace of every update and API call to `logs/wallet.debug.log`.
-
-5. Run the tests and the linter:
+4. Start the Worker and, in a second terminal, the poller. The poller pulls updates for the test bot from Telegram, forwards them to the local webhook, and fires the scheduled-reports handler once a minute:
    ```bash
-   python -m pytest
-   ruff check .
+   npm run dev
+   npm run dev:poller
    ```
 
-## Creating an Executable
-
-1. Build with PyInstaller:
+5. Run the type check and the tests:
    ```bash
-   pyinstaller wallet.spec
+   npm run check
+   npm test
    ```
 
-2. The build produces `dist/wallet/` — a folder containing `wallet.exe` and an `_internal/` directory with bundled deps. Total size around 60 MB (AI SDKs are heavy). This is the `--onedir` distribution.
+## Deploying
 
-3. To deploy on a clean machine: copy the whole `dist/wallet/` folder, drop a populated `.env` next to `wallet.exe`, then double-click the exe. The tray icon appears and the bot starts polling. The exe runs without a visible console window — all output goes to `logs/wallet.log` next to the executable. The SQLite database (`data/wallet.db`) is created on first launch in the same folder.
+1. Log in to Cloudflare (`npx wrangler login`) or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
-## Protecting `.env` on shared machines
+2. Create the database, put its id into `wrangler.jsonc` (`database_id`) and apply the migrations:
+   ```bash
+   npx wrangler d1 create wallet
+   npx wrangler d1 migrations apply wallet --remote
+   ```
 
-If the machine has other user accounts and you don't want them to be able to open `.env` and read the bot token / API keys, encrypt it with Windows DPAPI:
+3. Set the secrets (same names as in `.dev.vars`, without `CHECK_TELEGRAM_IP`; `TELEGRAM_BOT_TOKEN` is the production bot here):
+   ```bash
+   npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put TELEGRAM_ADMIN_ID
+   npx wrangler secret put GROQ_API_KEY
+   npx wrangler secret put GOOGLE_AI_STUDIO_API_KEY
+   npx wrangler secret put TG_WEBHOOK_SECRET
+   ```
 
-```cmd
-wallet.exe --encrypt-env
-```
+4. Deploy:
+   ```bash
+   npm run deploy
+   ```
 
-This reads the plaintext `.env` next to `wallet.exe`, writes `.env.dpapi` (an opaque binary blob bound to the current Windows user account + machine), and shows a confirmation dialog. After that:
+5. Point the bot at the Worker (once):
+   ```bash
+   curl "https://api.telegram.org/bot<TOKEN>/setWebhook" \
+     -d url="https://<worker-url>/tg/webhook" \
+     -d secret_token="<TG_WEBHOOK_SECRET>" \
+     -d allowed_updates='["message","callback_query"]'
+   ```
 
-1. Manually delete the plaintext `.env`.
-2. Launch `wallet.exe` normally. On startup `Config.load_config` prefers `.env.dpapi` over `.env` — the bot decrypts in memory via the same DPAPI key.
+## Backups
 
-Caveats:
-- The blob is bound to the **Windows user + machine** that ran `--encrypt-env`. Copying `.env.dpapi` to another user / another PC won't work — bot will refuse to start with a "re-run --encrypt-env" hint. Re-run the encryption step there.
-- DPAPI protects against *other* user accounts on the same machine reading the file. It does **not** protect against an attacker who can log in as your own Windows user (any process under that user — including the bot — can decrypt). Don't treat this as a substitute for not running on an untrusted machine.
-- During development you can keep using plaintext `.env`; if `.env.dpapi` is absent, the bot falls back to the plain file.
+- D1 keeps its own point-in-time history for 7 days on the free plan (Time Travel): `npx wrangler d1 time-travel restore wallet --timestamp <time>`.
+- For a copy of your own, export the database to a file and keep it outside the repo:
+  ```bash
+  npx wrangler d1 export wallet --remote --output wallet-backup.sql
+  ```
+  The database may not answer while the export runs, so run it when nobody is using the bot.
 
 ## License
 
