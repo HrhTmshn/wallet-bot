@@ -117,7 +117,7 @@ function hintFree(text: string): string {
 const ERRORS = { rate: AIRateLimited, down: AIProviderDown, provider: AIProviderError };
 type Item = string | null | { error: keyof typeof ERRORS; msg?: string };
 
-// Scripted model answers (see migration-tools/golden/fake_ai.py).
+// Scripted model answers, the same ones the recorded Python runs got.
 class ScriptedAi {
   queues: Record<string, Item[]> = {};
   log: unknown[] = [];
